@@ -1,0 +1,252 @@
+package com.example.babymonitor;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import androidx.core.app.NotificationCompat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class ScreenCaptureService extends Service {
+
+    private static final String TAG = "BabyMonitor";
+    private static final String CHANNEL_ID = "babymonitor_channel";
+
+    // ==================== MODIFIE CES URLS ====================
+    // Local (meme WiFi) : http://192.168.1.X:8080
+    // Render (en ligne) : https://ton-app.onrender.com
+    // ==========================================================
+    private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
+    private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
+
+    private static final int CAP_WIDTH  = 720;
+    private static final int CAP_HEIGHT = 1280;
+    private static final int CAP_DPI    = 320;
+
+    private MediaProjection mediaProjection;
+    private VirtualDisplay virtualDisplay;
+    private ImageReader imageReader;
+    private Handler backgroundHandler;
+    private ExecutorService executor;
+    private volatile boolean isRunning = true;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+        startForeground(1, buildNotification());
+
+        HandlerThread thread = new HandlerThread("ScreenCaptureThread");
+        thread.start();
+        backgroundHandler = new Handler(thread.getLooper());
+        executor = Executors.newSingleThreadExecutor();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) return START_STICKY;
+
+        int resultCode = intent.getIntExtra("resultCode", -1);
+        Intent data = intent.getParcelableExtra("data");
+
+        if (resultCode == -1 || data == null) {
+            stopSelf();
+            return START_STICKY;
+        }
+
+        MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        mediaProjection = mgr.getMediaProjection(resultCode, data);
+
+        setupImageReader();
+        startCaptureLoop();
+
+        return START_STICKY;
+    }
+
+    private void setupImageReader() {
+        imageReader = ImageReader.newInstance(CAP_WIDTH, CAP_HEIGHT, PixelFormat.RGBA_8888, 2);
+        virtualDisplay = mediaProjection.createVirtualDisplay(
+                "BabyMonitor",
+                CAP_WIDTH, CAP_HEIGHT, CAP_DPI,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.getSurface(), null, backgroundHandler
+        );
+    }
+
+    private void startCaptureLoop() {
+        executor.execute(() -> {
+            while (isRunning) {
+                try {
+                    boolean shouldCapture = checkRemoteCommand();
+
+                    if (shouldCapture) {
+                        Bitmap bitmap = captureScreen();
+                        if (bitmap != null) {
+                            byte[] jpeg = bitmapToJpeg(bitmap, 55);
+                            sendImageToServer(jpeg);
+                            bitmap.recycle();
+                        }
+                    }
+
+                    Thread.sleep(4000);
+
+                } catch (InterruptedException e) {
+                    break;
+                } catch (Exception e) {
+                    Log.e(TAG, "Erreur dans la boucle de capture", e);
+                }
+            }
+        });
+    }
+
+    private boolean checkRemoteCommand() {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(SERVER_COMMAND_URL + "?device=babyphone");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            if (conn.getResponseCode() == 200) {
+                java.util.Scanner scanner = new java.util.Scanner(conn.getInputStream());
+                String response = scanner.useDelimiter("\\A").next();
+                scanner.close();
+                return response.contains("\"capture\":true");
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Serveur injoignable, on attend...");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return false;
+    }
+
+    private Bitmap captureScreen() {
+        Image image = imageReader.acquireLatestImage();
+        if (image == null) return null;
+
+        Image.Plane[] planes = image.getPlanes();
+        ByteBuffer buffer = planes[0].getBuffer();
+        int pixelStride = planes[0].getPixelStride();
+        int rowStride = planes[0].getRowStride();
+        int rowPadding = rowStride - pixelStride * CAP_WIDTH;
+
+        Bitmap bitmap = Bitmap.createBitmap(
+                CAP_WIDTH + rowPadding / pixelStride,
+                CAP_HEIGHT,
+                Bitmap.Config.ARGB_8888
+        );
+        bitmap.copyPixelsFromBuffer(buffer);
+        image.close();
+
+        return Bitmap.createBitmap(bitmap, 0, 0, CAP_WIDTH, CAP_HEIGHT);
+    }
+
+    private byte[] bitmapToJpeg(Bitmap bitmap, int quality) {
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream);
+        return stream.toByteArray();
+    }
+
+    private void sendImageToServer(byte[] imageData) {
+        HttpURLConnection conn = null;
+        try {
+            String boundary = "----BabyMonitorBoundary" + System.currentTimeMillis();
+            URL url = new URL(SERVER_UPLOAD_URL);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setDoOutput(true);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+
+            DataOutputStream dos = new DataOutputStream(conn.getOutputStream());
+
+            dos.writeBytes("--" + boundary + "\r\n");
+            dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"screen.jpg\"\r\n");
+            dos.writeBytes("Content-Type: image/jpeg\r\n\r\n");
+            dos.write(imageData);
+            dos.writeBytes("\r\n--" + boundary + "--\r\n");
+            dos.flush();
+            dos.close();
+
+            int responseCode = conn.getResponseCode();
+            if (responseCode == 200) {
+                Log.i(TAG, "Image envoyee avec succes (" + imageData.length + " octets)");
+            } else {
+                Log.w(TAG, "Erreur serveur : " + responseCode);
+            }
+
+        } catch (IOException e) {
+            Log.e(TAG, "Erreur envoi image", e);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private Notification buildNotification() {
+        Intent notificationIntent = new Intent(this, MainActivity.class);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
+
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("BabyMonitor actif")
+                .setContentText("En attente de commande depuis le PC")
+                .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void createNotificationChannel() {
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "BabyMonitor",
+                NotificationManager.IMPORTANCE_LOW
+        );
+        channel.setDescription("Service de surveillance d'ecran");
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.createNotificationChannel(channel);
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        isRunning = false;
+        executor.shutdown();
+        if (virtualDisplay != null) virtualDisplay.release();
+        if (imageReader != null) imageReader.close();
+        if (mediaProjection != null) mediaProjection.stop();
+        super.onDestroy();
+    }
+}
