@@ -17,8 +17,9 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.util.DisplayMetrics;
+import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 
 import java.io.ByteArrayOutputStream;
@@ -35,10 +36,7 @@ public class ScreenCaptureService extends Service {
     private static final String TAG = "BabyMonitor";
     private static final String CHANNEL_ID = "babymonitor_channel";
 
-    // ==================== MODIFIE CES URLS ====================
-    // Local (meme WiFi) : http://192.168.1.X:8080
-    // Render (en ligne) : https://ton-app.onrender.com
-    // ==========================================================
+    // Remplace par ton URL Render exacte
     private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
     private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
 
@@ -53,11 +51,24 @@ public class ScreenCaptureService extends Service {
     private ExecutorService executor;
     private volatile boolean isRunning = true;
 
+    private void showToast(String msg) {
+        new Handler(Looper.getMainLooper()).post(() ->
+            Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show()
+        );
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        createNotificationChannel();
-        startForeground(1, buildNotification());
+        showToast("Service onCreate");
+        try {
+            createNotificationChannel();
+            startForeground(1, buildNotification());
+            showToast("Notification OK");
+        } catch (Exception e) {
+            showToast("ERREUR notif: " + e.getMessage());
+            Log.e(TAG, "Crash onCreate", e);
+        }
 
         HandlerThread thread = new HandlerThread("ScreenCaptureThread");
         thread.start();
@@ -67,21 +78,36 @@ public class ScreenCaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) return START_STICKY;
+        showToast("Service onStartCommand");
+        if (intent == null) {
+            showToast("Intent null !");
+            return START_STICKY;
+        }
 
         int resultCode = intent.getIntExtra("resultCode", -1);
         Intent data = intent.getParcelableExtra("data");
 
         if (resultCode == -1 || data == null) {
+            showToast("Donnees manquantes !");
             stopSelf();
             return START_STICKY;
         }
 
-        MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        mediaProjection = mgr.getMediaProjection(resultCode, data);
+        try {
+            MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+            mediaProjection = mgr.getMediaProjection(resultCode, data);
+            showToast("MediaProjection OK");
 
-        setupImageReader();
-        startCaptureLoop();
+            setupImageReader();
+            showToast("ImageReader OK");
+
+            startCaptureLoop();
+            showToast("Boucle demarree");
+        } catch (Exception e) {
+            showToast("ERREUR demarrage: " + e.getMessage());
+            Log.e(TAG, "Crash demarrage", e);
+            stopSelf();
+        }
 
         return START_STICKY;
     }
@@ -116,7 +142,7 @@ public class ScreenCaptureService extends Service {
                 } catch (InterruptedException e) {
                     break;
                 } catch (Exception e) {
-                    Log.e(TAG, "Erreur dans la boucle de capture", e);
+                    Log.e(TAG, "Erreur boucle", e);
                 }
             }
         });
@@ -138,7 +164,7 @@ public class ScreenCaptureService extends Service {
                 return response.contains("\"capture\":true");
             }
         } catch (IOException e) {
-            Log.w(TAG, "Serveur injoignable, on attend...");
+            Log.w(TAG, "Serveur injoignable");
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -196,13 +222,13 @@ public class ScreenCaptureService extends Service {
 
             int responseCode = conn.getResponseCode();
             if (responseCode == 200) {
-                Log.i(TAG, "Image envoyee avec succes (" + imageData.length + " octets)");
+                Log.i(TAG, "Image envoyee (" + imageData.length + " octets)");
             } else {
                 Log.w(TAG, "Erreur serveur : " + responseCode);
             }
 
         } catch (IOException e) {
-            Log.e(TAG, "Erreur envoi image", e);
+            Log.e(TAG, "Erreur envoi", e);
         } finally {
             if (conn != null) conn.disconnect();
         }
