@@ -37,8 +37,8 @@ public class ScreenCaptureService extends Service {
     private static final String CHANNEL_ID = "babymonitor_channel";
 
     // Remplace par ton URL Render exacte
-    private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
-    private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
+    private static final String SERVER_COMMAND_URL = "https://192.168.43.162/api/command";
+    private static final String SERVER_UPLOAD_URL  = "https://192.168.43.162/api/upload";
 
     private static final int CAP_WIDTH  = 720;
     private static final int CAP_HEIGHT = 1280;
