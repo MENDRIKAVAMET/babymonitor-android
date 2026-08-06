@@ -39,8 +39,8 @@ public class ScreenCaptureService extends Service {
     // Local (meme WiFi) : http://192.168.1.X:8080
     // Render (en ligne) : https://ton-app.onrender.com
     // ==========================================================
-    private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
-    private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
+    private static final String SERVER_COMMAND_URL = "http://192.168.43.162:8080/api/command";
+    private static final String SERVER_UPLOAD_URL  = "http://192.168.43.162:8080/api/upload";
 
     private static final int CAP_WIDTH  = 720;
     private static final int CAP_HEIGHT = 1280;
