@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
@@ -27,7 +28,9 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,6 +42,9 @@ public class ScreenCaptureService extends Service {
     private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
     private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
 
+    // Intervalle entre deux captures (1 seconde)
+    private static final long CAPTURE_INTERVAL_MS = 1000;
+
     private static final int CAP_WIDTH  = 720;
     private static final int CAP_HEIGHT = 1280;
     private static final int CAP_DPI    = 320;
@@ -49,6 +55,7 @@ public class ScreenCaptureService extends Service {
     private Handler backgroundHandler;
     private ExecutorService executor;
     private volatile boolean isRunning = true;
+    private String deviceId;
 
     private void showToast(String msg) {
         new Handler(Looper.getMainLooper()).post(() ->
@@ -60,6 +67,14 @@ public class ScreenCaptureService extends Service {
     public void onCreate() {
         super.onCreate();
         showToast("Service onCreate");
+
+        // Identifiant stable et unique par appareil, utilise pour separer
+        // les commandes/photos de chaque telephone sur le serveur.
+        deviceId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+        if (deviceId == null || deviceId.isEmpty()) {
+            deviceId = "device_" + android.os.Build.MODEL;
+        }
+
         try {
             createNotificationChannel();
             startForeground(1, buildNotification());
@@ -157,7 +172,7 @@ public class ScreenCaptureService extends Service {
                         }
                     }
 
-                    Thread.sleep(4000);
+                    Thread.sleep(CAPTURE_INTERVAL_MS);
 
                 } catch (InterruptedException e) {
                     break;
@@ -171,7 +186,7 @@ public class ScreenCaptureService extends Service {
     private boolean checkRemoteCommand() {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(SERVER_COMMAND_URL + "?device=babyphone");
+            URL url = new URL(SERVER_COMMAND_URL + "?device=" + URLEncoder.encode(deviceId, StandardCharsets.UTF_8.name()));
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(8000);
@@ -231,6 +246,11 @@ public class ScreenCaptureService extends Service {
             conn.setReadTimeout(15000);
 
             DataOutputStream dos = new DataOutputStream(conn.getOutputStream());
+
+            // Champ "device" : permet au serveur de ranger les photos par appareil
+            dos.writeBytes("--" + boundary + "\r\n");
+            dos.writeBytes("Content-Disposition: form-data; name=\"device\"\r\n\r\n");
+            dos.writeBytes(deviceId + "\r\n");
 
             dos.writeBytes("--" + boundary + "\r\n");
             dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"screen.jpg\"\r\n");
