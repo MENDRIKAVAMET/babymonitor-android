@@ -83,10 +83,20 @@ public class ScreenCaptureService extends Service {
             return START_STICKY;
         }
 
-        int resultCode = intent.getIntExtra("resultCode", -1);
+        // IMPORTANT : Activity.RESULT_OK vaut -1 en Android. Utiliser -1 comme
+        // valeur "extra absent" faisait echouer le check meme quand la capture
+        // etait correctement autorisee. On utilise donc un flag hasExtra() a la
+        // place, et on compare explicitement a RESULT_OK.
+        if (!intent.hasExtra("resultCode")) {
+            showToast("Donnees manquantes (resultCode absent) !");
+            stopSelf();
+            return START_STICKY;
+        }
+
+        int resultCode = intent.getIntExtra("resultCode", android.app.Activity.RESULT_CANCELED);
         Intent data = intent.getParcelableExtra("data");
 
-        if (resultCode == -1 || data == null) {
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) {
             showToast("Donnees manquantes !");
             stopSelf();
             return START_STICKY;
