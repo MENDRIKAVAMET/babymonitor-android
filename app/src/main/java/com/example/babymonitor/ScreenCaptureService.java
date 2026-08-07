@@ -36,9 +36,8 @@ public class ScreenCaptureService extends Service {
     private static final String TAG = "BabyMonitor";
     private static final String CHANNEL_ID = "babymonitor_channel";
 
-    // Remplace par ton URL Render exacte
-    private static final String SERVER_COMMAND_URL = "https://192.168.43.162/api/command";
-    private static final String SERVER_UPLOAD_URL  = "https://192.168.43.162/api/upload";
+    private static final String SERVER_COMMAND_URL = "https://babymonitor-server.onrender.com/api/command";
+    private static final String SERVER_UPLOAD_URL  = "https://babymonitor-server.onrender.com/api/upload";
 
     private static final int CAP_WIDTH  = 720;
     private static final int CAP_HEIGHT = 1280;
@@ -97,6 +96,17 @@ public class ScreenCaptureService extends Service {
             MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
             mediaProjection = mgr.getMediaProjection(resultCode, data);
             showToast("MediaProjection OK");
+
+            // Obligatoire depuis Android 14 (API 34) : il faut enregistrer un callback
+            // AVANT de creer le VirtualDisplay, sinon la session peut etre jugee
+            // mal configuree et s'arreter.
+            mediaProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    Log.i(TAG, "MediaProjection arretee par le systeme");
+                    stopSelf();
+                }
+            }, backgroundHandler);
 
             setupImageReader();
             showToast("ImageReader OK");
