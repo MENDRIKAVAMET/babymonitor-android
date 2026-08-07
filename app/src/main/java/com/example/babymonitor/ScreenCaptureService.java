@@ -36,6 +36,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class ScreenCaptureService extends Service {
 
@@ -47,38 +49,72 @@ public class ScreenCaptureService extends Service {
     private static final String SERVER_UPLOAD_URL  = SERVER_BASE_URL + "/upload";
     private static final String SERVER_REGISTER_URL = SERVER_BASE_URL + "/register";
 
-    // Une capture toutes les 10 secondes.
-    private static final long CAPTURE_INTERVAL_MS = 10_000;
+    // Frequence de capture par defaut (1 photo / 4s). Configurable depuis la
+    // page web : le serveur la renvoie dans la reponse de GET /api/command, et
+    // l'envoyeur dedie met a jour captureIntervalMs en consequence.
+    private static final long DEFAULT_CAPTURE_INTERVAL_MS = 4_000;
+    private static final long MIN_CAPTURE_INTERVAL_MS = 1_000;
+    private static final long MAX_CAPTURE_INTERVAL_MS = 60_000;
 
-    // Les images sont envoyees par lot de 10 : 1 requete HTTP toutes les ~100s
-    // au lieu d'une par seconde (10x moins de requetes, batterie et data economees).
-    private static final int BATCH_SIZE = 10;
+    // Extrait l'intervalle (en secondes) de la reponse JSON du serveur.
+    private static final Pattern JSON_INTERVAL = Pattern.compile("\"interval\"\\s*:\\s*(\\d+)");
 
-    // En cas d'echec d'envoi, on reessaie au prochain cycle, sans depasser cette
-    // limite memoire (on conserve alors les images les plus recentes).
+    // Chaque photo est envoyee immediatement apres sa capture (1 photo / 4s) :
+    // la galerie web se met a jour en continu. L'ancien systeme (1 photo / 10s
+    // envoyee par lot de 10) donnait l'impression que le rythme n'etait pas
+    // respecte : rien pendant ~100s, puis un paquet de photos d'un coup.
     private static final int MAX_PENDING_IMAGES = 30;
 
-    // Re-enregistrement toutes les ~30s (3 boucles de 10s) pour rester visible
-    // dans la liste web (utile apres un redemarrage du serveur Render).
-    private static final int REGISTER_EVERY_N_LOOPS = 3;
+    // En cas d'echec d'envoi (cold start du serveur Render), on reessaie au cycle
+    // suivant, sans depasser cette limite memoire (on conserve alors les images
+    // les plus recentes).
+
+    // Rythme de base de l'envoyeur dedie (thread separe).
+    private static final long SEND_POLL_DELAY_MS = 500;
+
+    // L'envoyeur interroge la commande serveur 1 fois sur 4 cycles (~2s).
+    private static final int COMMAND_POLL_EVERY_N_TICKS = 4;
+
+    // L'envoyeur re-enregistre l'appareil 1 fois sur 64 cycles (~32s) pour
+    // rester visible dans la liste web (utile apres un redemarrage du serveur).
+    private static final int REGISTER_EVERY_N_TICKS = 64;
 
     private static final int CAP_WIDTH  = 720;
     private static final int CAP_HEIGHT = 1280;
     private static final int CAP_DPI    = 320;
 
+    // Qualite JPEG des captures : plus basse = fichiers plus legers (moins de
+    // data envoyee, batterie economisee a la compression et au transfert).
+    // 40 est un bon compromis lisibilite/poids pour de la surveillance ; on
+    // peut descendre a 30 pour economiser encore plus, ou remonter si l'image
+    // semble trop degradee sur la page web.
+    private static final int JPEG_QUALITY = 40;
+
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
     private Handler backgroundHandler;
-    private ExecutorService executor;
+    private ExecutorService captureExecutor;
+    private ExecutorService senderExecutor;
     private volatile boolean isRunning = true;
     private String deviceId;
 
     // Images capturees en attente d'envoi (+ leur heure de capture, pour afficher
-    // la vraie heure sur le web). Utilise uniquement dans le thread de la boucle
-    // de capture (aucune synchronisation necessaire).
+    // la vraie heure sur le web). Protegees par pendingLock : la boucle de capture
+    // les ajoute, l'envoyeur dedie les retire et les envoie.
+    private final Object pendingLock = new Object();
     private final List<byte[]> pendingImages = new ArrayList<>();
     private final List<Long> pendingCaptureTimes = new ArrayList<>();
+
+    // Derniere commande connue du serveur. Si le serveur est injoignable (cold
+    // start de Render, reseau instable...), on conserve ce comportement pour ne
+    // pas interrompre la surveillance : sans cela, des cycles entiers de capture
+    // etaient sautes (photos manquantes).
+    private volatile boolean lastKnownCapture = false;
+
+    // Frequence de capture courante (ms), mise a jour par l'envoyeur dedie a
+    // chaque reponse du serveur. Lue par la boucle de capture a chaque cycle.
+    private volatile long captureIntervalMs = DEFAULT_CAPTURE_INTERVAL_MS;
 
     private void showToast(String msg) {
         new Handler(Looper.getMainLooper()).post(() ->
@@ -109,7 +145,8 @@ public class ScreenCaptureService extends Service {
         HandlerThread thread = new HandlerThread("ScreenCaptureThread");
         thread.start();
         backgroundHandler = new Handler(thread.getLooper());
-        executor = Executors.newSingleThreadExecutor();
+        captureExecutor = Executors.newSingleThreadExecutor();
+        senderExecutor = Executors.newSingleThreadExecutor();
     }
 
     @Override
@@ -160,6 +197,7 @@ public class ScreenCaptureService extends Service {
 
             setupImageReader();
             startCaptureLoop();
+            startSender();
         } catch (Exception e) {
             showToast("ERREUR demarrage: " + e.getMessage());
             Log.e(TAG, "Crash demarrage", e);
@@ -179,57 +217,79 @@ public class ScreenCaptureService extends Service {
         );
     }
 
+    // Boucle de capture : strictement rythmee par captureIntervalMs (par defaut
+    // 4s, reglable depuis la page web). Aucun appel reseau ici : la commande
+    // serveur, l'enregistrement et l'envoi sont geres par l'envoyeur dedie
+    // (startSender), pour que le rythme de capture ne soit jamais decale par un
+    // serveur lent ou injoignable.
     private void startCaptureLoop() {
-        executor.execute(() -> {
-            int loopCount = 0;
+        captureExecutor.execute(() -> {
             try {
                 while (isRunning) {
-                    loopCount++;
+                    long cycleStart = System.currentTimeMillis();
 
-                    // Enregistrement (heartbeat) : rend l'appareil visible dans la liste
-                    // web des le demarrage, avant meme la premiere image, et le garde
-                    // visible apres un redemarrage du serveur.
-                    if (loopCount == 1 || loopCount % REGISTER_EVERY_N_LOOPS == 0) {
-                        registerDevice();
-                    }
-
-                    Boolean shouldCapture = checkRemoteCommand();
-
-                    if (Boolean.TRUE.equals(shouldCapture)) {
+                    if (lastKnownCapture) {
                         Bitmap bitmap = captureScreen();
                         if (bitmap != null) {
                             long captureTime = System.currentTimeMillis();
-                            byte[] jpeg = bitmapToJpeg(bitmap, 55);
-                            pendingImages.add(jpeg);
-                            pendingCaptureTimes.add(captureTime);
+                            byte[] jpeg = bitmapToJpeg(bitmap, JPEG_QUALITY);
+                            synchronized (pendingLock) {
+                                pendingImages.add(jpeg);
+                                pendingCaptureTimes.add(captureTime);
+                            }
                             bitmap.recycle();
                         } else {
                             Log.d(TAG, "Pas de nouvelle frame (ecran statique), capture sautee");
                         }
                     }
 
-                    // Envoi par lot : des que 10 images sont en attente, ou bien en
-                    // fin de capture (ordre "Arreter" explicite) pour ne rien perdre.
-                    // Serveur injoignable (null) : on garde les images en tampon
-                    // sans tenter d'envoi inutile.
-                    if (pendingImages.size() >= BATCH_SIZE
-                            || (Boolean.FALSE.equals(shouldCapture) && !pendingImages.isEmpty())) {
-                        sendPendingBatch();
+                    // On dort uniquement le temps restant : le rythme reste celui
+                    // configure depuis la page web, meme si la capture prend du temps.
+                    long elapsed = System.currentTimeMillis() - cycleStart;
+                    long toSleep = captureIntervalMs - elapsed;
+                    if (toSleep > 0) {
+                        Thread.sleep(toSleep);
                     }
-
-                    Thread.sleep(CAPTURE_INTERVAL_MS);
                 }
             } catch (InterruptedException e) {
                 Log.i(TAG, "Boucle de capture arretee");
             } catch (Exception e) {
                 Log.e(TAG, "Erreur boucle", e);
             }
+        });
+    }
 
-            // Nettoyage final : on tente d'envoyer ce qui reste a l'arret du service.
-            if (!pendingImages.isEmpty()) {
-                Log.i(TAG, "Envoi final de " + pendingImages.size() + " image(s)");
-                sendPendingBatch();
+    // Thread dedie : interroge la commande serveur (start/stop), re-enregistre
+    // l'appareil (heartbeat) et envoie les photos en attente. Decouple de la
+    // boucle de capture pour que celle-ci garde un rythme strict de 4s, meme
+    // quand le serveur est lent (cold start de Render).
+    private void startSender() {
+        senderExecutor.execute(() -> {
+            int tick = 0;
+            try {
+                while (isRunning) {
+                    long tickStart = System.currentTimeMillis();
+
+                    if (tick % COMMAND_POLL_EVERY_N_TICKS == 0) {
+                        checkRemoteCommand();
+                    }
+                    if (tick % REGISTER_EVERY_N_TICKS == 0) {
+                        registerDevice();
+                    }
+                    sendPendingBatch();
+
+                    tick++;
+                    long elapsed = System.currentTimeMillis() - tickStart;
+                    long toSleep = SEND_POLL_DELAY_MS - elapsed;
+                    if (toSleep > 0) {
+                        Thread.sleep(toSleep);
+                    }
+                }
+            } catch (InterruptedException e) {
+                Log.i(TAG, "Envoyeur arrete");
             }
+            // Arret du service : on tente de vider ce qui reste (best effort).
+            sendPendingBatch();
         });
     }
 
@@ -243,8 +303,8 @@ public class ScreenCaptureService extends Service {
             // POST sans corps : Content-Length 0 pour eviter que les proxies
             // (dont celui de Render) attendent un corps de requete.
             conn.setRequestProperty("Content-Length", "0");
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
             if (conn.getResponseCode() == 200) {
                 Log.d(TAG, "Enregistre sur le serveur (" + deviceId + ")");
             }
@@ -255,29 +315,43 @@ public class ScreenCaptureService extends Service {
         }
     }
 
-    // Retourne true (capture demandee), false (arret explicite) ou null
-    // (serveur injoignable : on ne sait pas).
-    private Boolean checkRemoteCommand() {
+    // Retourne true (capture demandee) ou false (arret). Si le serveur est
+    // injoignable, on garde la derniere commande connue pour ne pas interrompre
+    // la surveillance pendant un cold start de Render (sinon des cycles entiers
+    // seraient sautes et des photos manqueraient).
+    private boolean checkRemoteCommand() {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(SERVER_COMMAND_URL + "?device=" + URLEncoder.encode(deviceId, StandardCharsets.UTF_8.name()));
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
 
             if (conn.getResponseCode() == 200) {
                 java.util.Scanner scanner = new java.util.Scanner(conn.getInputStream());
                 String response = scanner.useDelimiter("\\A").next();
                 scanner.close();
-                return response.contains("\"capture\":true");
+                lastKnownCapture = response.contains("\"capture\":true");
+
+                // Frequence reglee depuis la page web (ex: 2s, 4s, 10s).
+                Matcher m = JSON_INTERVAL.matcher(response);
+                if (m.find()) {
+                    try {
+                        long sec = Long.parseLong(m.group(1));
+                        captureIntervalMs = Math.max(MIN_CAPTURE_INTERVAL_MS,
+                                Math.min(MAX_CAPTURE_INTERVAL_MS, sec * 1000L));
+                    } catch (NumberFormatException ignored) {
+                        // intervalle illisible : on garde la valeur courante
+                    }
+                }
             }
         } catch (IOException e) {
-            Log.w(TAG, "Serveur injoignable");
+            Log.w(TAG, "Serveur injoignable, on conserve la derniere commande (" + lastKnownCapture + ")");
         } finally {
             if (conn != null) conn.disconnect();
         }
-        return null; // serveur injoignable : impossible de connaitre la commande
+        return lastKnownCapture;
     }
 
     private Bitmap captureScreen() {
@@ -319,13 +393,18 @@ public class ScreenCaptureService extends Service {
         return stream.toByteArray();
     }
 
-    // Envoie le tampon d'images en une seule requete multipart (champ "files").
+    // Envoie toutes les images en attente en une seule requete multipart (champ "files").
+    // En cas d'echec, les images sont remises en file pour un nouvel essai.
     private void sendPendingBatch() {
-        List<byte[]> batch = new ArrayList<>(pendingImages);
-        List<Long> times = new ArrayList<>(pendingCaptureTimes);
-        pendingImages.clear();
-        pendingCaptureTimes.clear();
-        if (batch.isEmpty()) return;
+        List<byte[]> batch;
+        List<Long> times;
+        synchronized (pendingLock) {
+            if (pendingImages.isEmpty()) return;
+            batch = new ArrayList<>(pendingImages);
+            times = new ArrayList<>(pendingCaptureTimes);
+            pendingImages.clear();
+            pendingCaptureTimes.clear();
+        }
 
         if (sendBatchToServer(batch, times)) {
             Log.i(TAG, "Lot de " + batch.size() + " image(s) envoyee(s)");
@@ -333,11 +412,13 @@ public class ScreenCaptureService extends Service {
             // Serveur probablement en cold start : on remet le lot en tete pour
             // reessayer au prochain cycle, sans depasser la limite memoire.
             Log.w(TAG, "Echec d'envoi du lot (" + batch.size() + " images), nouvel essai plus tard");
-            pendingImages.addAll(0, batch);
-            pendingCaptureTimes.addAll(0, times);
-            while (pendingImages.size() > MAX_PENDING_IMAGES) {
-                pendingImages.remove(0);          // on conserve les images les plus recentes
-                pendingCaptureTimes.remove(0);
+            synchronized (pendingLock) {
+                pendingImages.addAll(0, batch);
+                pendingCaptureTimes.addAll(0, times);
+                while (pendingImages.size() > MAX_PENDING_IMAGES) {
+                    pendingImages.remove(0);          // on conserve les images les plus recentes
+                    pendingCaptureTimes.remove(0);
+                }
             }
         }
     }
@@ -431,7 +512,9 @@ public class ScreenCaptureService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
-        executor.shutdownNow();
+        captureExecutor.shutdownNow();
+        // L'envoyeur se termine tout seul apres avoir vide la file en attente.
+        senderExecutor.shutdown();
         if (virtualDisplay != null) virtualDisplay.release();
         if (imageReader != null) imageReader.close();
         if (mediaProjection != null) mediaProjection.stop();
