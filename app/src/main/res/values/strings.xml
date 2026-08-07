@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">BabyMonitor</string>
+    <string name="boot_notification_text">Le service launcher s\'est arrêté. Veuillez relancer le launcher.</string>
 </resources>
