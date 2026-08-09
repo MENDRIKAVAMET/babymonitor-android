@@ -5,13 +5,17 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -23,9 +27,11 @@ import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -48,6 +54,35 @@ public class ScreenCaptureService extends Service {
     private static final String SERVER_COMMAND_URL = SERVER_BASE_URL + "/command";
     private static final String SERVER_UPLOAD_URL  = SERVER_BASE_URL + "/upload";
     private static final String SERVER_REGISTER_URL = SERVER_BASE_URL + "/register";
+    private static final String SERVER_AUDIO_UPLOAD_URL = SERVER_BASE_URL + "/audio-upload";
+
+    // ---- Surveillance audio (micro) ----
+    // Le telephone enregistre des segments courts (2s) en AAC (MPEG-4) et les
+    // envoie au serveur des qu'ils sont termines. La page web joue le segment le
+    // plus recent en continu : c'est une ecoute quasi en direct, sans avoir a
+    // maintenir un vrai flux streaming (plus fragile). Des segments de 2s (au
+    // lieu de 3s) reduisent la latence d'ecoute d'environ une seconde.
+    private static final long AUDIO_CHUNK_MS = 2_000;
+    private static final int AUDIO_SAMPLE_RATE = 44_100;
+    private static final int AUDIO_BITRATE = 64_000;
+
+    // ---- Mode "micro seul" (surveillance audio sans capture d'ecran) ----
+    // Le service peut etre demarre sans projection (extra "audioOnly"). Le mode
+    // est persiste en SharedPreferences (informatif) ; en cas de relance par
+    // Android (START_STICKY) ou de projection perdue, le service reprend de
+    // toute facon en mode audio seul pour ne jamais couper la liaison.
+    // Visible depuis MainActivity (meme package) pour eviter de dupliquer le nom.
+    static final String EXTRA_AUDIO_ONLY = "audioOnly";
+    private static final String PREFS_NAME = "babymonitor_prefs";
+    private static final String PREFS_AUDIO_ONLY = "audio_only_mode";
+    // Vrai des que le service a ete lance au moins une fois : permet au
+    // BootReceiver de rétablir la liaison automatiquement apres un redemarrage
+    // du telephone ou une mise a jour de l'app, sans ouvrir l'app.
+    private static final String PREFS_APP_STARTED = "app_started";
+
+    // ID de la notification de service en avant-plan (constante unique, utilisee
+    // par startForeground et par la mise a jour en mode audio seul).
+    private static final int NOTIFICATION_ID = 1;
 
     // Frequence de capture par defaut (1 photo / 4s). Configurable depuis la
     // page web : le serveur la renvoie dans la reponse de GET /api/command, et
@@ -96,6 +131,7 @@ public class ScreenCaptureService extends Service {
     private Handler backgroundHandler;
     private ExecutorService captureExecutor;
     private ExecutorService senderExecutor;
+    private ExecutorService micExecutor;
     private volatile boolean isRunning = true;
     private String deviceId;
 
@@ -115,6 +151,21 @@ public class ScreenCaptureService extends Service {
     // Frequence de capture courante (ms), mise a jour par l'envoyeur dedie a
     // chaque reponse du serveur. Lue par la boucle de capture a chaque cycle.
     private volatile long captureIntervalMs = DEFAULT_CAPTURE_INTERVAL_MS;
+
+    // Dernier etat micro connu du serveur. Meme principe que lastKnownCapture :
+    // si le serveur est injoignable, on conserve le dernier ordre reçu pour ne
+    // pas couper l'ecoute pendant un cold start de Render.
+    private volatile boolean lastKnownMic = false;
+
+    // Vrai quand le service tourne en mode audio seul (pas de projection).
+    private volatile boolean audioOnlyMode = false;
+
+    // Les boucles partagees (envoyeur + micro) ne demarrent qu'une seule fois,
+    // meme si onStartCommand est rappele (redelivrance START_STICKY).
+    private boolean loopsStarted = false;
+
+    // Evite de loguer l'absence de permission micro a chaque cycle (~3s).
+    private boolean micPermissionLogged = false;
 
     private void showToast(String msg) {
         new Handler(Looper.getMainLooper()).post(() ->
@@ -136,7 +187,7 @@ public class ScreenCaptureService extends Service {
 
         try {
             createNotificationChannel();
-            startForeground(1, buildNotification());
+            startForeground(NOTIFICATION_ID, buildNotification());
         } catch (Exception e) {
             showToast("ERREUR notif: " + e.getMessage());
             Log.e(TAG, "Crash onCreate", e);
@@ -147,15 +198,26 @@ public class ScreenCaptureService extends Service {
         backgroundHandler = new Handler(thread.getLooper());
         captureExecutor = Executors.newSingleThreadExecutor();
         senderExecutor = Executors.newSingleThreadExecutor();
+        micExecutor = Executors.newSingleThreadExecutor();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            // Service relance par Android (START_STICKY) sans les donnees de projection :
-            // impossible de reprendre la capture sans l'accord de l'utilisateur.
-            showToast("Relance l'app BabyMonitor pour reprendre la capture.");
-            stopSelf();
+            // Service relance par Android (START_STICKY) : la projection (mode
+            // complet) est perdue sans l'accord de l'utilisateur, mais on ne
+            // coupe jamais la liaison : on reprend en surveillance audio seule.
+            Log.i(TAG, "Relance START_STICKY : reprise en mode audio seul");
+            startAudioOnlySurveillance();
+            return START_STICKY;
+        }
+
+        markAppStarted();
+
+        // Mode "micro seul" : le service tourne sans capture d'ecran. La
+        // surveillance audio est alors independante de la projection.
+        if (intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)) {
+            startAudioOnlySurveillance();
             return START_STICKY;
         }
 
@@ -180,6 +242,12 @@ public class ScreenCaptureService extends Service {
             return START_STICKY;
         }
 
+        // Mode complet : on note le mode (informatif). Si la projection est
+        // perdue (relance START_STICKY, arret systeme), le service reprendra en
+        // mode audio seul plutot que de couper la surveillance.
+        saveAudioOnlyMode(false);
+        audioOnlyMode = false;
+
         try {
             MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
             mediaProjection = mgr.getMediaProjection(resultCode, data);
@@ -190,14 +258,16 @@ public class ScreenCaptureService extends Service {
             mediaProjection.registerCallback(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
-                    Log.i(TAG, "MediaProjection arretee par le systeme");
-                    stopSelf();
+                    // Projection coupee par le systeme : au lieu de tout arreter
+                    // (deconnexion), on maintient la surveillance audio seule.
+                    if (!isRunning) return; // arret volontaire du service
+                    fallbackToAudioOnly("MediaProjection arretee par le systeme");
                 }
             }, backgroundHandler);
 
             setupImageReader();
             startCaptureLoop();
-            startSender();
+            beginLoops();
         } catch (Exception e) {
             showToast("ERREUR demarrage: " + e.getMessage());
             Log.e(TAG, "Crash demarrage", e);
@@ -205,6 +275,85 @@ public class ScreenCaptureService extends Service {
         }
 
         return START_STICKY;
+    }
+
+    // Mode audio seul : demarre l'envoyeur (commande serveur + heartbeat) et la
+    // boucle micro, sans aucune capture d'ecran.
+    private void startAudioOnlySurveillance() {
+        audioOnlyMode = true;
+        saveAudioOnlyMode(this, true);
+        beginLoops();
+        // La notification a ete creee en onCreate avant de connaitre le mode :
+        // on la met a jour pour refleter la surveillance audio seule.
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, buildNotification());
+        }
+        showToast("Surveillance audio seule active");
+    }
+
+    // Bascule en mode audio seul quand la projection s'arrete (systeme,
+    // utilisateur...) : on libere les ressources de capture d'ecran mais on
+    // maintient la surveillance audio pour ne jamais couper la liaison.
+    private void fallbackToAudioOnly(String reason) {
+        Log.w(TAG, reason + " : bascule en surveillance audio seule");
+        if (virtualDisplay != null) {
+            virtualDisplay.release();
+            virtualDisplay = null;
+        }
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
+        mediaProjection = null; // deja arretee par le systeme
+        lastKnownCapture = false;
+        // La boucle de capture precedente tourne encore (idle) sur un executor
+        // mono-thread : on le remplace pour qu'une prochaine relance en mode
+        // complet puisse demarrer une nouvelle boucle de capture.
+        captureExecutor.shutdownNow();
+        captureExecutor = Executors.newSingleThreadExecutor();
+        startAudioOnlySurveillance();
+    }
+
+    // Le service a ete lance au moins une fois : le BootReceiver peut alors
+    // rétablir la liaison automatiquement apres un redemarrage du telephone.
+    private void markAppStarted() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit().putBoolean(PREFS_APP_STARTED, true).apply();
+    }
+
+    static boolean isAppConfigured(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(PREFS_APP_STARTED, false);
+    }
+
+    // Demarre une seule fois les boucles partagees (commande serveur + micro),
+    // meme si onStartCommand est rappele (redelivrance START_STICKY).
+    private synchronized void beginLoops() {
+        if (loopsStarted) return;
+        loopsStarted = true;
+        startSender();
+        startMicLoop();
+    }
+
+    private void saveAudioOnlyMode(boolean audioOnly) {
+        saveAudioOnlyMode(this, audioOnly);
+    }
+
+    // Mode audio seul persiste (utilise par BootReceiver pour reprendre la
+    // surveillance apres un redemarrage du telephone, sans ouvrir l'app).
+    static void saveAudioOnlyMode(Context context, boolean audioOnly) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(PREFS_AUDIO_ONLY, audioOnly).apply();
+    }
+
+    // Demarre le service en mode audio seul, sans capture d'ecran. Appele par
+    // BootReceiver apres un redemarrage du telephone : la surveillance audio
+    // reprend toute seule, la permission micro persiste a travers les reboots.
+    static void startAudioOnlyService(Context context) {
+        Intent intent = new Intent(context, ScreenCaptureService.class);
+        intent.putExtra(EXTRA_AUDIO_ONLY, true);
+        ContextCompat.startForegroundService(context, intent);
     }
 
     private void setupImageReader() {
@@ -224,10 +373,9 @@ public class ScreenCaptureService extends Service {
     // serveur lent ou injoignable.
     private void startCaptureLoop() {
         captureExecutor.execute(() -> {
-            try {
-                while (isRunning) {
-                    long cycleStart = System.currentTimeMillis();
-
+            while (isRunning) {
+                long cycleStart = System.currentTimeMillis();
+                try {
                     if (lastKnownCapture) {
                         Bitmap bitmap = captureScreen();
                         if (bitmap != null) {
@@ -242,19 +390,24 @@ public class ScreenCaptureService extends Service {
                             Log.d(TAG, "Pas de nouvelle frame (ecran statique), capture sautee");
                         }
                     }
+                } catch (RuntimeException e) {
+                    // Une erreur ponctuelle ne doit jamais couper la surveillance :
+                    // on logue et on repart au cycle suivant.
+                    Log.e(TAG, "Erreur cycle capture (on continue)", e);
+                }
 
-                    // On dort uniquement le temps restant : le rythme reste celui
-                    // configure depuis la page web, meme si la capture prend du temps.
-                    long elapsed = System.currentTimeMillis() - cycleStart;
-                    long toSleep = captureIntervalMs - elapsed;
-                    if (toSleep > 0) {
+                // On dort uniquement le temps restant (hors du try : meme en cas
+                // d'erreur, l'iteration respire, pas de boucle active a 100% CPU).
+                long elapsed = System.currentTimeMillis() - cycleStart;
+                long toSleep = captureIntervalMs - elapsed;
+                if (toSleep > 0) {
+                    try {
                         Thread.sleep(toSleep);
+                    } catch (InterruptedException e) {
+                        Log.i(TAG, "Boucle de capture arretee");
+                        break;
                     }
                 }
-            } catch (InterruptedException e) {
-                Log.i(TAG, "Boucle de capture arretee");
-            } catch (Exception e) {
-                Log.e(TAG, "Erreur boucle", e);
             }
         });
     }
@@ -266,10 +419,9 @@ public class ScreenCaptureService extends Service {
     private void startSender() {
         senderExecutor.execute(() -> {
             int tick = 0;
-            try {
-                while (isRunning) {
-                    long tickStart = System.currentTimeMillis();
-
+            while (isRunning) {
+                long tickStart = System.currentTimeMillis();
+                try {
                     if (tick % COMMAND_POLL_EVERY_N_TICKS == 0) {
                         checkRemoteCommand();
                     }
@@ -277,16 +429,25 @@ public class ScreenCaptureService extends Service {
                         registerDevice();
                     }
                     sendPendingBatch();
-
                     tick++;
-                    long elapsed = System.currentTimeMillis() - tickStart;
-                    long toSleep = SEND_POLL_DELAY_MS - elapsed;
-                    if (toSleep > 0) {
+                } catch (RuntimeException e) {
+                    // Une erreur ponctuelle (reseau, serveur...) ne doit jamais
+                    // couper la liaison : on logue et on continue.
+                    Log.e(TAG, "Erreur cycle envoyeur (on continue)", e);
+                }
+
+                // Respiration minimale hors du try : jamais de boucle active,
+                // meme quand le serveur est injoignable ou en erreur.
+                long elapsed = System.currentTimeMillis() - tickStart;
+                long toSleep = SEND_POLL_DELAY_MS - elapsed;
+                if (toSleep > 0) {
+                    try {
                         Thread.sleep(toSleep);
+                    } catch (InterruptedException e) {
+                        Log.i(TAG, "Envoyeur arrete");
+                        break;
                     }
                 }
-            } catch (InterruptedException e) {
-                Log.i(TAG, "Envoyeur arrete");
             }
             // Arret du service : on tente de vider ce qui reste (best effort).
             sendPendingBatch();
@@ -322,7 +483,10 @@ public class ScreenCaptureService extends Service {
     private boolean checkRemoteCommand() {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(SERVER_COMMAND_URL + "?device=" + URLEncoder.encode(deviceId, StandardCharsets.UTF_8.name()));
+            // hb=1 : indique au serveur que c'est le TELEPHONE (et non la page
+            // web) qui interroge : il met a jour la "derniere activite" affichee
+            // sur la page (statut en ligne/hors-ligne).
+            URL url = new URL(SERVER_COMMAND_URL + "?device=" + URLEncoder.encode(deviceId, StandardCharsets.UTF_8.name()) + "&hb=1");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(3000);
@@ -333,6 +497,7 @@ public class ScreenCaptureService extends Service {
                 String response = scanner.useDelimiter("\\A").next();
                 scanner.close();
                 lastKnownCapture = response.contains("\"capture\":true");
+                lastKnownMic = response.contains("\"mic\":true");
 
                 // Frequence reglee depuis la page web (ex: 2s, 4s, 10s).
                 Matcher m = JSON_INTERVAL.matcher(response);
@@ -423,6 +588,137 @@ public class ScreenCaptureService extends Service {
         }
     }
 
+    // ---- Surveillance audio : enregistre un segment de 2s et l'envoie ----
+
+    private void startMicLoop() {
+        micExecutor.execute(() -> {
+            while (isRunning) {
+                try {
+                    if (!lastKnownMic) {
+                        Thread.sleep(500);
+                        continue;
+                    }
+
+                    File chunk = recordAudioChunk();
+                    if (chunk != null) {
+                        uploadAudioChunk(chunk);
+                        // best effort : on supprime le fichier local apres envoi
+                        if (!chunk.delete()) {
+                            Log.w(TAG, "Nettoyage fichier audio impossible : " + chunk.getName());
+                        }
+                    } else {
+                        // Echec (permission refusee, micro occupe...) : on attend
+                        // avant de reessayer pour eviter une boucle active inutile.
+                        Thread.sleep(1_000);
+                    }
+                } catch (InterruptedException e) {
+                    Log.i(TAG, "Boucle micro arretee");
+                    break;
+                } catch (RuntimeException e) {
+                    // Une erreur ponctuelle ne doit jamais couper l'ecoute :
+                    // on logue et on continue.
+                    Log.e(TAG, "Erreur cycle micro (on continue)", e);
+                }
+            }
+        });
+    }
+
+    // Enregistre AUDIO_CHUNK_MS de son via le micro (MediaRecorder, AAC/MPEG-4)
+    // dans un fichier temporaire. Retourne null si l'enregistrement a echoue
+    // (permission micro refusee, micro occupe...) : on reessayera au cycle suivant.
+    private File recordAudioChunk() {
+        boolean micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!micGranted) {
+            if (!micPermissionLogged) {
+                micPermissionLogged = true;
+                Log.w(TAG, "Permission micro refusee : surveillance audio inactive");
+            }
+            return null;
+        }
+        micPermissionLogged = false;
+
+        File out = new File(getCacheDir(), "audio_" + System.currentTimeMillis() + ".m4a");
+        MediaRecorder recorder = null;
+        try {
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(AUDIO_SAMPLE_RATE);
+            recorder.setAudioEncodingBitRate(AUDIO_BITRATE);
+            recorder.setOutputFile(out.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+
+            Thread.sleep(AUDIO_CHUNK_MS);
+
+            recorder.stop();
+            recorder.release();
+            recorder = null;
+            return out;
+        } catch (Exception e) {
+            Log.e(TAG, "Erreur enregistrement audio", e);
+            if (out.exists() && !out.delete()) {
+                Log.w(TAG, "Nettoyage fichier audio partiel impossible");
+            }
+            return null;
+        } finally {
+            if (recorder != null) {
+                try {
+                    recorder.release();
+                } catch (Exception ignored) {
+                    // deja libere ou non demarre
+                }
+            }
+        }
+    }
+
+    // Envoie un segment audio au serveur (multipart, champ "file").
+    private void uploadAudioChunk(File chunk) {
+        HttpURLConnection conn = null;
+        try {
+            String boundary = "----BabyMonitorAudioBoundary" + System.currentTimeMillis();
+            URL url = new URL(SERVER_AUDIO_UPLOAD_URL);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setDoOutput(true);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+
+            DataOutputStream dos = new DataOutputStream(conn.getOutputStream());
+            dos.writeBytes("--" + boundary + "\r\n");
+            dos.writeBytes("Content-Disposition: form-data; name=\"device\"\r\n\r\n");
+            dos.writeBytes(deviceId + "\r\n");
+
+            dos.writeBytes("--" + boundary + "\r\n");
+            dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"" + chunk.getName() + "\"\r\n");
+            dos.writeBytes("Content-Type: audio/mp4\r\n\r\n");
+            java.io.FileInputStream fis = new java.io.FileInputStream(chunk);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                dos.write(buf, 0, n);
+            }
+            fis.close();
+            dos.writeBytes("\r\n");
+            dos.writeBytes("--" + boundary + "--\r\n");
+            dos.flush();
+            dos.close();
+
+            if (conn.getResponseCode() == 200) {
+                Log.i(TAG, "Segment audio envoye (" + chunk.getName() + ")");
+            } else {
+                Log.w(TAG, "Echec envoi audio, code " + conn.getResponseCode());
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Erreur envoi audio", e);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private boolean sendBatchToServer(List<byte[]> images, List<Long> times) {
         HttpURLConnection conn = null;
         try {
@@ -477,7 +773,7 @@ public class ScreenCaptureService extends Service {
         // reste visible dans le toast affiche au lancement de l'app.
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("BabyMonitor actif")
-                .setContentText("Surveillance en cours")
+                .setContentText(audioOnlyMode ? "Surveillance audio en cours" : "Surveillance en cours")
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .setContentIntent(pendingIntent)
                 .setOngoing(true)
@@ -512,7 +808,9 @@ public class ScreenCaptureService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
+        loopsStarted = false;
         captureExecutor.shutdownNow();
+        micExecutor.shutdownNow();
         // L'envoyeur se termine tout seul apres avoir vide la file en attente.
         senderExecutor.shutdown();
         if (virtualDisplay != null) virtualDisplay.release();
