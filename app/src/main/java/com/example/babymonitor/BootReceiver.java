@@ -6,23 +6,48 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
 public class BootReceiver extends BroadcastReceiver {
 
+    private static final String TAG = "BabyMonitor";
     private static final String CHANNEL_ID = "babymonitor_relaunch";
     private static final int NOTIFICATION_ID = 2;
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+        String action = intent.getAction();
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             return;
         }
 
-        // Ne pas lancer l'activite directement : sur Android 10+, le systeme
-        // bloque souvent les demarrages d'activite en arriere-plan, donc le
-        // dialogue de capture ne s'afficherait jamais apres un redemarrage.
-        // A la place, on affiche une notification qui invite a relancer le launcher.
+        // Anti-deconnexion : si l'app a deja ete lancee au moins une fois, on
+        // rétablit la liaison automatiquement apres un redemarrage du telephone
+        // (BOOT_COMPLETED) ou une mise a jour de l'app (MY_PACKAGE_REPLACED),
+        // sans ouvrir l'app. Le service repart en mode audio seul (la permission
+        // micro persiste a travers les redemarrages) ; la capture d'ecran, elle,
+        // ne peut pas reprendre sans l'accord de l'utilisateur.
+        if (ScreenCaptureService.isAppConfigured(context)) {
+            try {
+                ScreenCaptureService.startAudioOnlyService(context);
+                Log.i(TAG, "Surveillance relancee automatiquement (" + action + ")");
+                return;
+            } catch (Exception e) {
+                // Sur Android 14+, le demarrage d'un service avant-plan de type
+                // micro depuis l'arriere-plan peut etre bloque (et Android 15
+                // l'interdit explicitement). On retombe alors sur la notification
+                // qui invite a relancer le launcher.
+                Log.w(TAG, "Auto-demarrage bloque : " + e.getMessage());
+            }
+        }
+
+        // Mode complet (ou premier demarrage) : ne pas lancer l'activite
+        // directement. Sur Android 10+, le systeme bloque souvent les demarrages
+        // d'activite en arriere-plan, donc le dialogue de capture ne s'afficherait
+        // jamais apres un redemarrage. A la place, on affiche une notification qui
+        // invite a relancer le launcher.
         createChannel(context);
 
         Intent launchIntent = new Intent(context, MainActivity.class);
