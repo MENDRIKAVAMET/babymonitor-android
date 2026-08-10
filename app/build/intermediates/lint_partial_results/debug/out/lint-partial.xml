@@ -1,6 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <incidents format="6" by="lint 8.2.0" type="partial_results">
     <map id="UnsafeIntentLaunch">
+            <map id="incidents">
+                    <map id="0">
+                        <entry
+                            name="incidentClass"
+                            string="com.example.babymonitor.AlarmRestartReceiver"/>
+                        <location id="secondaryLocation"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/AlarmRestartReceiver.java"
+                            line="26"
+                            column="13"
+                            startOffset="974"
+                            endLine="26"
+                            endColumn="66"
+                            endOffset="1027"
+                            message="The unsafe intent is launched here."/>
+                        <location id="location"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/AlarmRestartReceiver.java"
+                            line="22"
+                            column="19"
+                            startOffset="807"
+                            endLine="22"
+                            endColumn="68"
+                            endOffset="856"/>
+                    </map>
+                    <map id="1">
+                        <entry
+                            name="incidentClass"
+                            string="com.example.babymonitor.AlarmRestartReceiver"/>
+                        <location id="secondaryLocation"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/AlarmRestartReceiver.java"
+                            line="26"
+                            column="13"
+                            startOffset="974"
+                            endLine="26"
+                            endColumn="66"
+                            endOffset="1027"
+                            message="The unsafe intent is launched here."/>
+                        <location id="location"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/AlarmRestartReceiver.java"
+                            line="23"
+                            column="19"
+                            startOffset="875"
+                            endLine="23"
+                            endColumn="54"
+                            endOffset="910"/>
+                    </map>
+            </map>
             <map id="unprotected">
                 <entry
                     name="com.example.babymonitor.MainActivity"
@@ -20,24 +66,53 @@
                     <map id="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS (used to start an activity)">
                         <location id="0"
                             file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
-                            line="219"
+                            line="277"
                             column="31"
-                            startOffset="10022"
-                            endLine="219"
+                            startOffset="13708"
+                            endLine="277"
                             endColumn="95"
-                            endOffset="10086"/>
+                            endOffset="13772"/>
                     </map>
                     <map id="android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (used to start an activity)">
                         <location id="0"
                             file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
-                            line="211"
+                            line="269"
                             column="29"
-                            startOffset="9552"
-                            endLine="212"
+                            startOffset="13238"
+                            endLine="270"
                             endColumn="62"
-                            endOffset="9678"/>
+                            endOffset="13364"/>
                     </map>
             </map>
+    </map>
+    <map id="ScheduleExactAlarm">
+        <location id="0"
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/ServiceRestarter.java"
+            line="55"
+            column="21"
+            startOffset="2622"
+            endLine="55"
+            endColumn="82"
+            endOffset="2683"/>
+        <location id="1"
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/ServiceRestarter.java"
+            line="63"
+            column="17"
+            startOffset="3131"
+            endLine="63"
+            endColumn="78"
+            endOffset="3192"/>
+        <location id="2"
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/ServiceRestarter.java"
+            line="65"
+            column="17"
+            startOffset="3231"
+            endLine="65"
+            endColumn="61"
+            endOffset="3275"/>
+        <entry
+            name="ChecksExactAlarmPermission"
+            boolean="true"/>
     </map>
     <map id="UnusedResources">
         <entry

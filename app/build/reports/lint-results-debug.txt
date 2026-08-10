@@ -1,4 +1,4 @@
-/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java:211: Warning: Use of REQUEST_IGNORE_BATTERY_OPTIMIZATIONS violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html [BatteryLife]
+/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java:269: Warning: Use of REQUEST_IGNORE_BATTERY_OPTIMIZATIONS violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html [BatteryLife]
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -25,10 +25,10 @@
    However, you may simply not be aware that a more recent version is
    available, and that is what this lint check helps find.
 
-/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java:58: Warning: Using getString to get device identifiers is not recommended [HardwareIds]
+/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java:61: Warning: Using getString to get device identifiers is not recommended [HardwareIds]
         String deviceId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/ScreenCaptureService.java:201: Warning: Using getString to get device identifiers is not recommended [HardwareIds]
+/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/ScreenCaptureService.java:216: Warning: Using getString to get device identifiers is not recommended [HardwareIds]
         deviceId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

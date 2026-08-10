@@ -79,7 +79,9 @@ public class ScreenCaptureService extends Service {
     // toute facon en mode audio seul pour ne jamais couper la liaison.
     // Visible depuis MainActivity (meme package) pour eviter de dupliquer le nom.
     static final String EXTRA_AUDIO_ONLY = "audioOnly";
-    private static final String PREFS_NAME = "babymonitor_prefs";
+    // Package-private : MainActivity l'utilise pour la cle "oem_guidance_shown"
+    // (source unique du nom du fichier de preferences).
+    static final String PREFS_NAME = "babymonitor_prefs";
     private static final String PREFS_AUDIO_ONLY = "audio_only_mode";
     // Vrai des que le service a ete lance au moins une fois : permet au
     // BootReceiver de rétablir la liaison automatiquement apres un redemarrage
@@ -186,6 +188,19 @@ public class ScreenCaptureService extends Service {
     // Evite de loguer l'absence de permission micro a chaque cycle (~3s).
     private boolean micPermissionLogged = false;
 
+    // Vrai quand la capture d'ecran (mode complet) est active. Rend
+    // onStartCommand idempotent : une relance (onTaskRemoved, re-ouverture de
+    // l'app) ne doit pas reconfigurer une session deja en cours (double boucle
+    // de capture, double VirtualDisplay...).
+    private boolean fullModeActive = false;
+
+    // Consentement ecran (resultCode + data) de la derniere session complete :
+    // conserve pour relancer le service depuis onTaskRemoved quand l'app est
+    // balayee des applications recentes (EMUI/MIUI stoppent parfois le service
+    // malgre stopWithTask=false). Le jeton reste valide tant que le processus vit.
+    private int lastResultCode = 0;
+    private Intent lastFullLaunchData;
+
     private void showToast(String msg) {
         new Handler(Looper.getMainLooper()).post(() ->
             Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show()
@@ -248,7 +263,32 @@ public class ScreenCaptureService extends Service {
         // Mode "micro seul" : le service tourne sans capture d'ecran. La
         // surveillance audio est alors independante de la projection.
         if (intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)) {
+            // Deja en audio seul (relance) : on ne re-affiche pas le toast.
+            // Garde defensive : si une session complete tournait encore, on ne
+            // la reconfigurerait pas en audio seul sans avoir coupe la capture.
+            if (audioOnlyMode || fullModeActive) {
+                refreshNotification();
+                return START_STICKY;
+            }
+            // Transition depuis un mode complet PERSISTE (processus tue alors
+            // que la capture ecran tournait, relance par le gardien ou par
+            // START_STICKY) : la capture ne peut pas reprendre sans un nouveau
+            // consentement. On alerte l'utilisateur pour qu'il rouvre l'app.
+            // IMPORTANT : a evaluer AVANT startAudioOnlySurveillance, qui
+            // persiste le mode audio seul et fausserait le test. L'alerte
+            // portant un ID fixe, un doublon avec la branche null-intent
+            // (START_STICKY) est inoffensif : au plus une notification par
+            // mort du processus, quel que soit l'ordre d'arrivee.
+            // contains(PREFS_AUDIO_ONLY) : sur un premier lancement en audio
+            // seul (pref jamais ecrit, getBoolean par defaut a false), on ne
+            // doit pas alerter a tort d'un arret des photos qui n'a jamais eu
+            // lieu.
+            boolean wasFullMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .contains(PREFS_AUDIO_ONLY) && !isAudioOnlyMode(this);
             startAudioOnlySurveillance();
+            if (wasFullMode) {
+                notifyCaptureStopped();
+            }
             return START_STICKY;
         }
 
@@ -279,6 +319,15 @@ public class ScreenCaptureService extends Service {
         saveAudioOnlyMode(false);
         audioOnlyMode = false;
 
+        // Deja en mode complet : cette relance (onTaskRemoved, re-ouverture de
+        // l'app) ne doit PAS reconfigurer une session deja en cours (double
+        // boucle de capture, double VirtualDisplay...). On rafraichit juste la
+        // notification et on conserve la session existante.
+        if (fullModeActive) {
+            refreshNotification();
+            return START_STICKY;
+        }
+
         try {
             MediaProjectionManager mgr = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
             mediaProjection = mgr.getMediaProjection(resultCode, data);
@@ -299,12 +348,15 @@ public class ScreenCaptureService extends Service {
             setupImageReader();
             startCaptureLoop();
             beginLoops();
+            // Session complete en cours : on la marque pour rendre onStartCommand
+            // idempotent, et on conserve le consentement ecran pour pouvoir
+            // relancer le service depuis onTaskRemoved.
+            fullModeActive = true;
+            lastResultCode = resultCode;
+            lastFullLaunchData = data;
             // Mode complet retabli (ou lance) : on rafraichit la notification pour
             // qu'elle ne reste pas bloquee sur "audio seul".
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.notify(NOTIFICATION_ID, buildNotification());
-            }
+            refreshNotification();
         } catch (Exception e) {
             Log.e(TAG, "Erreur demarrage capture ecran", e);
             if (loopsStarted) {
@@ -332,10 +384,7 @@ public class ScreenCaptureService extends Service {
         beginLoops();
         // La notification a ete creee en onCreate avant de connaitre le mode :
         // on la met a jour pour refleter la surveillance audio seule.
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, buildNotification());
-        }
+        refreshNotification();
         showToast("Surveillance audio seule active");
     }
 
@@ -353,6 +402,7 @@ public class ScreenCaptureService extends Service {
             imageReader = null;
         }
         mediaProjection = null; // deja arretee par le systeme
+        fullModeActive = false;
         lastKnownCapture = false;
         // La boucle de capture precedente tourne encore (idle) sur un executor
         // mono-thread : on le remplace pour qu'une prochaine relance en mode
@@ -393,6 +443,10 @@ public class ScreenCaptureService extends Service {
         loopsStarted = true;
         startSender();
         startMicLoop();
+        // Demarre le service gardien (watchdog, autre processus) : il relaiera
+        // la surveillance si ce processus est tue par le systeme ou par un
+        // gestionnaire de batterie agressif. Idempotent : s'il tourne deja, rien.
+        WatchdogGuardianService.start(this);
     }
 
     private void saveAudioOnlyMode(boolean audioOnly) {
@@ -488,6 +542,13 @@ public class ScreenCaptureService extends Service {
                         registerDevice();
                     }
                     sendPendingBatch();
+                    // Heartbeat du watchdog (toutes les ~4s) : signale au gardien
+                    // (autre processus) que la surveillance est vivante, et
+                    // relance le gardien s'il a ete tue.
+                    if (tick % 8 == 0) {
+                        WatchdogGuardianService.touchHeartbeat(this, WatchdogGuardianService.HB_MAIN);
+                        WatchdogGuardianService.checkGuardianAlive(this);
+                    }
                     tick++;
                 } catch (RuntimeException e) {
                     // Une erreur ponctuelle (reseau, serveur...) ne doit jamais
@@ -998,10 +1059,10 @@ public class ScreenCaptureService extends Service {
 
     // L'utilisateur a efface l'app des applications recentes (balayage dans le
     // gestionnaire de taches) : grace a android:stopWithTask="false" (manifeste),
-    // le systeme n'arrete PAS le service et la surveillance (ecran + micro)
-    // continue sans interruption. On ne relance rien ici : en mode complet, le
-    // token MediaProjection est a usage unique et ne peut pas etre recree sans
-    // le consentement de l'utilisateur (relancer creerait une session invalide).
+    // le systeme n'arrete normalement PAS le service et la surveillance (ecran +
+    // micro) continue. MAIS certains constructeurs (EMUI/Huawei, MIUI/Xiaomi...)
+    // stoppent le service au balayage malgre ce flag : on relance donc
+    // immediatement le service en avant-plan (voir restartServiceFromTaskRemoved).
     // Si le processus est tue quand meme (manque de memoire, constructeur
     // agressif), START_STICKY relance automatiquement le service en mode audio
     // seul (liaison audio preservee) et une alerte invite a rouvrir l'app :
@@ -1010,6 +1071,41 @@ public class ScreenCaptureService extends Service {
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
         Log.i(TAG, "App effacee des applications recentes : la surveillance continue");
+        // Certaines ROMS effacent aussi la notification au balayage : on la
+        // re-affiche pour garder un service en avant-plan bien visible.
+        refreshNotification();
+        restartServiceFromTaskRemoved();
+    }
+
+    // Relance le service depuis onTaskRemoved. En mode complet, on repasse le
+    // consentement ecran conserve (le jeton MediaProjection reste valide tant
+    // que le processus vit, et onStartCommand est idempotent : si la session est
+    // deja active, il ne fait que rafraichir la notification). Sinon on reprend
+    // en audio seul. Sur Android 12+, le demarrage d'un service en arriere-plan
+    // peut etre bloque : on s'appuie alors sur START_STICKY pour la reprise.
+    private void restartServiceFromTaskRemoved() {
+        try {
+            Intent restart = new Intent(this, ScreenCaptureService.class);
+            if (!audioOnlyMode && lastFullLaunchData != null) {
+                restart.putExtra("resultCode", lastResultCode);
+                restart.putExtra("data", lastFullLaunchData);
+            } else {
+                restart.putExtra(EXTRA_AUDIO_ONLY, true);
+            }
+            ContextCompat.startForegroundService(this, restart);
+            Log.i(TAG, "Service relance depuis onTaskRemoved");
+        } catch (Exception e) {
+            Log.w(TAG, "Relance onTaskRemoved impossible (START_STICKY prendra le relais) : " + e.getMessage());
+        }
+    }
+
+    // Rafraichit la notification de service en avant-plan (le contenu suit le
+    // mode courant : complet ou audio seul).
+    private void refreshNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, buildNotification());
+        }
     }
 
     @Override
@@ -1021,6 +1117,7 @@ public class ScreenCaptureService extends Service {
     public void onDestroy() {
         isRunning = false;
         loopsStarted = false;
+        fullModeActive = false;
         captureExecutor.shutdownNow();
         micExecutor.shutdownNow();
         // L'envoyeur se termine tout seul apres avoir vide la file en attente.
