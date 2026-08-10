@@ -800,6 +800,21 @@ public class ScreenCaptureService extends Service {
         }
     }
 
+    // L'utilisateur a efface l'app des applications recentes (balayage dans le
+    // gestionnaire de taches) : grace a android:stopWithTask="false" (manifeste),
+    // le systeme n'arrete PAS le service et la surveillance (ecran + micro)
+    // continue sans interruption. On ne relance rien ici : en mode complet, le
+    // token MediaProjection est a usage unique et ne peut pas etre recree sans
+    // le consentement de l'utilisateur (relancer creerait une session invalide).
+    // Si le processus est tue quand meme (manque de memoire, constructeur
+    // agressif), START_STICKY relance automatiquement le service en mode audio
+    // seul, ce qui preserve au moins la liaison audio.
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        Log.i(TAG, "App effacee des applications recentes : la surveillance continue");
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;

@@ -40,7 +40,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:gravity="center"
-        android:text="Voir l'ecran du telephone et entendre le son"
+        android:text="Se lance automatiquement a l'ouverture : ecran + son"
         android:textColor="#888888"
         android:textSize="13sp" />
 
@@ -59,6 +59,24 @@
         android:layout_marginTop="6dp"
         android:gravity="center"
         android:text="Ecoute audio uniquement, sans capture d'ecran"
+        android:textColor="#888888"
+        android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/btnStayActive"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="36dp"
+        android:text="Rester actif"
+        android:textAllCaps="false"
+        android:textSize="17sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
+        android:text="Protege la surveillance contre l'optimisation de la batterie (Xiaomi, Samsung...)"
         android:textColor="#888888"
         android:textSize="13sp" />
 
