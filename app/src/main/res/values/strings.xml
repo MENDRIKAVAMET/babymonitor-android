@@ -1,4 +1,11 @@
 <resources>
     <string name="app_name">BabyMonitor</string>
     <string name="boot_notification_text">Le service launcher s\'est arrêté. Veuillez relancer le launcher.</string>
+
+    <!-- ID de l'appareil affiche sur l'ecran d'accueil et dans les toasts.
+         %1$s est remplace par l'identifiant reel du telephone. -->
+    <string name="device_id_format">ID appareil : %1$s</string>
+    <!-- Texte provisoire du TextView avant le remplissage par le code. -->
+    <string name="device_id_hint">ID appareil : …</string>
+    <string name="auto_start_hint">Démarrage automatique de la surveillance (écran + micro)…</string>
 </resources>

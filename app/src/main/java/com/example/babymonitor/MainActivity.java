@@ -59,8 +59,9 @@ public class MainActivity extends AppCompatActivity {
         if (deviceId == null || deviceId.isEmpty()) {
             deviceId = "device_" + android.os.Build.MODEL;
         }
-        Toast.makeText(this, "ID appareil : " + deviceId, Toast.LENGTH_LONG).show();
-        ((TextView) findViewById(R.id.deviceIdText)).setText("ID appareil : " + deviceId);
+        String idText = getString(R.string.device_id_format, deviceId);
+        Toast.makeText(this, idText, Toast.LENGTH_LONG).show();
+        ((TextView) findViewById(R.id.deviceIdText)).setText(idText);
 
         projectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
 
@@ -168,8 +169,12 @@ public class MainActivity extends AppCompatActivity {
         // Sur Android 13+, on n'envoie la demande micro qu'une fois la demande
         // notification resolue (un seul dialogue systeme a la fois) : elle est
         // enchainee dans onRequestPermissionsResult.
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED && !notifRequested) {
+        // Les demandes runtime n'existent qu'a partir d'Android 6 (API 23) :
+        // avant, les permissions (dont le micro) sont accordees a l'installation,
+        // il n'y a aucun dialogue a afficher.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED && !notifRequested) {
             pendingPermissionRequests++;
             ActivityCompat.requestPermissions(this,
                     new String[]{Manifest.permission.RECORD_AUDIO},
@@ -185,6 +190,13 @@ public class MainActivity extends AppCompatActivity {
     private void maybeRequestBatteryExemption() {
         if (batteryExemptionRequested) return;
         batteryExemptionRequested = true;
+
+        // L'optimisation de batterie et son exemption n'existent qu'a partir
+        // d'Android 6 (API 23) : sur Android 5.x, rien a demander (et appeler
+        // isIgnoringBatteryOptimizations ferait planter l'app sur ces versions).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm == null) return;
@@ -245,7 +257,10 @@ public class MainActivity extends AppCompatActivity {
             Intent serviceIntent = new Intent(this, ScreenCaptureService.class);
             serviceIntent.putExtra("resultCode", resultCode);
             serviceIntent.putExtra("data", data);
-            startForegroundService(serviceIntent);
+            // Le helper compat utilise startForegroundService sur Android 8+
+            // (API 26) et un simple startService avant (le service appelle
+            // lui-meme startForeground dans onCreate, supporte depuis Android 5).
+            ContextCompat.startForegroundService(this, serviceIntent);
 
             Toast.makeText(this, "BabyMonitor actif", Toast.LENGTH_SHORT).show();
             finish();

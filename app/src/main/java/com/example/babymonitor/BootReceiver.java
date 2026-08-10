@@ -6,6 +6,7 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
@@ -73,13 +74,18 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     private void createChannel(Context context) {
+        // Android < 8 (API 26) n'a pas de canaux de notification : la classe
+        // NotificationChannel n'existe pas sur ces versions.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 "Relance BabyMonitor",
                 NotificationManager.IMPORTANCE_HIGH
         );
         channel.setDescription("Invitation a relancer le launcher apres un redemarrage");
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) {
             manager.createNotificationChannel(channel);
         }

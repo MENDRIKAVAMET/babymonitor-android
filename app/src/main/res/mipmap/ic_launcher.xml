@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icone du launcher pour Android 5-7 (API 21-25) : fond arrondi + moniteur
+     avec ligne de vie. Android 8+ utilise l'icone adaptative
+     (res/mipmap-anydpi-v26/ic_launcher.xml). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Fond arrondi (meme couleur que l'icone adaptative, voir colors.xml) -->
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M20,8 h68 a12,12 0 0 1 12,12 v68 a12,12 0 0 1 -12,12 h-68 a12,12 0 0 1 -12,-12 v-68 a12,12 0 0 1 12,-12 Z" />
+
+    <!-- Ecran du moniteur -->
+    <path
+        android:fillColor="#93c5fd"
+        android:pathData="M34,28 h40 a4,4 0 0 1 4,4 v26 a4,4 0 0 1 -4,4 h-40 a4,4 0 0 1 -4,-4 v-26 a4,4 0 0 1 4,-4 Z" />
+
+    <!-- Ligne de vie (battement de coeur) sur l'ecran -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1e3a8a"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M35,45 h8 l4,-9 7,18 4,-9 h8" />
+
+    <!-- Pied du moniteur -->
+    <path
+        android:fillColor="#6366f1"
+        android:pathData="M50,62 h8 v7 h-8 Z" />
+    <path
+        android:fillColor="#6366f1"
+        android:pathData="M44,69 h20 v4 h-20 Z" />
+</vector>

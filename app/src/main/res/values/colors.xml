@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Couleur de fond de l'icone (assortie au theme sombre de l'app #0f0f23). -->
+    <color name="ic_launcher_background">#1e1b4b</color>
+</resources>
