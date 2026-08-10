@@ -1,6 +1,22 @@
 [
     {
-        "merged": "com.example.babymonitor.app-merged_res-20:/layout_activity_main.xml.flat",
-        "source": "com.example.babymonitor.app-main-22:/layout/activity_main.xml"
+        "merged": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-merged_res-20:/drawable_ic_launcher_foreground.xml.flat",
+        "source": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-main-22:/drawable/ic_launcher_foreground.xml"
+    },
+    {
+        "merged": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-merged_res-20:/mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-main-22:/mipmap-anydpi-v26/ic_launcher.xml"
+    },
+    {
+        "merged": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-merged_res-20:/layout_activity_main.xml.flat",
+        "source": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-main-22:/layout/activity_main.xml"
+    },
+    {
+        "merged": "com.example.babymonitor.app-merged_res-20:/mipmap_ic_launcher.xml.flat",
+        "source": "com.example.babymonitor.app-main-22:/mipmap/ic_launcher.xml"
+    },
+    {
+        "merged": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-merged_res-20:/mipmap_ic_launcher.xml.flat",
+        "source": "/home/mendrika/.gradle/daemon/8.14/com.example.babymonitor.app-main-22:/mipmap/ic_launcher.xml"
     }
 ]

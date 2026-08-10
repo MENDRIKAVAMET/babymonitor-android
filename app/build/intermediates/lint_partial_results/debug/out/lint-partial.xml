@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<incidents format="6" by="lint 8.2.0" type="partial_results">
+    <map id="UnsafeIntentLaunch">
+            <map id="unprotected">
+                <entry
+                    name="com.example.babymonitor.MainActivity"
+                    boolean="true"/>
+                <entry
+                    name="com.example.babymonitor.BootReceiver"
+                    boolean="true"/>
+            </map>
+    </map>
+    <map id="NotificationPermission">
+        <entry
+            name="source"
+            boolean="true"/>
+    </map>
+    <map id="UnsafeImplicitIntentLaunch">
+            <map id="actionsSent">
+                    <map id="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS (used to start an activity)">
+                        <location id="0"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
+                            line="219"
+                            column="31"
+                            startOffset="10022"
+                            endLine="219"
+                            endColumn="95"
+                            endOffset="10086"/>
+                    </map>
+                    <map id="android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (used to start an activity)">
+                        <location id="0"
+                            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
+                            line="211"
+                            column="29"
+                            startOffset="9552"
+                            endLine="212"
+                            endColumn="62"
+                            endOffset="9678"/>
+                    </map>
+            </map>
+    </map>
+    <map id="UnusedResources">
+        <entry
+            name="model"
+            string="color[ic_launcher_background(U)],drawable[ic_launcher_foreground(U)],id[deviceIdText(U)],layout[activity_main(U)],mipmap[ic_launcher(U)],string[boot_notification_text(U),auto_start_hint(U),app_name(U),device_id_hint(U),device_id_format(U)],style[Theme_AppCompat_Light_NoActionBar(R)];3^7^8^6,4^0^1;;;"/>
+    </map>
+
+</incidents>

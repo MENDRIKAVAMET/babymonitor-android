@@ -202,7 +202,7 @@ public class ScreenCaptureService extends Service {
         if (deviceId == null || deviceId.isEmpty()) {
             deviceId = "device_" + android.os.Build.MODEL;
         }
-        showToast("ID appareil : " + deviceId);
+        showToast(getString(R.string.device_id_format, deviceId));
 
         try {
             createNotificationChannel();
@@ -301,7 +301,7 @@ public class ScreenCaptureService extends Service {
             beginLoops();
             // Mode complet retabli (ou lance) : on rafraichit la notification pour
             // qu'elle ne reste pas bloquee sur "audio seul".
-            NotificationManager nm = getSystemService(NotificationManager.class);
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.notify(NOTIFICATION_ID, buildNotification());
             }
@@ -332,7 +332,7 @@ public class ScreenCaptureService extends Service {
         beginLoops();
         // La notification a ete creee en onCreate avant de connaitre le mode :
         // on la met a jour pour refleter la surveillance audio seule.
-        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.notify(NOTIFICATION_ID, buildNotification());
         }
@@ -928,13 +928,18 @@ public class ScreenCaptureService extends Service {
         // et sans son (elle reste uniquement dans le volet des notifications).
         // Elle ne peut pas etre totalement masquee : Android l'impose pour tout
         // service en avant-plan (obligation systeme depuis Android 8).
+        // Android < 8 (API 26) n'a pas de canaux : la classe NotificationChannel
+        // n'existe pas et son instanciation ferait planter l'app sur ces versions.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 "BabyMonitor",
                 NotificationManager.IMPORTANCE_MIN
         );
         channel.setDescription("Service de surveillance d'ecran");
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) {
             manager.createNotificationChannel(channel);
         }
@@ -943,6 +948,10 @@ public class ScreenCaptureService extends Service {
     private void createAlertChannel() {
         // IMPORTANCE_HIGH mais sans son ni vibration : l'alerte est visible et
         // prioritaire, sans reveiller la maison la nuit.
+        // Android < 8 (API 26) n'a pas de canaux de notification.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         NotificationChannel channel = new NotificationChannel(
                 ALERT_CHANNEL_ID,
                 "BabyMonitor - Alerte",
@@ -951,7 +960,7 @@ public class ScreenCaptureService extends Service {
         channel.setDescription("Alerte quand la capture d'ecran s'arrete");
         channel.setSound(null, null);
         channel.enableVibration(false);
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) {
             manager.createNotificationChannel(channel);
         }
@@ -963,7 +972,7 @@ public class ScreenCaptureService extends Service {
     // consentement et relance la capture ecran + micro.
     private void notifyCaptureStopped() {
         try {
-            NotificationManager nm = getSystemService(NotificationManager.class);
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm == null) return;
 
             Intent launchIntent = new Intent(this, MainActivity.class);

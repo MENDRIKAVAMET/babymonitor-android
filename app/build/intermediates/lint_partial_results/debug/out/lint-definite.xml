@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<incidents format="6" by="lint 8.2.0" type="incidents">
+
+    <incident
+        id="HardwareIds"
+        severity="warning"
+        message="Using `getString` to get device identifiers is not recommended">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
+            line="58"
+            column="27"
+            startOffset="2329"
+            endLine="58"
+            endColumn="102"
+            endOffset="2404"/>
+    </incident>
+
+    <incident
+        id="HardwareIds"
+        severity="warning"
+        message="Using `getString` to get device identifiers is not recommended">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/ScreenCaptureService.java"
+            line="201"
+            column="20"
+            startOffset="9417"
+            endLine="201"
+            endColumn="95"
+            endOffset="9492"/>
+    </incident>
+
+    <incident
+        id="GradleDependency"
+        severity="warning"
+        message="A newer version of androidx.appcompat:appcompat than 1.6.1 is available: 1.7.1">
+        <fix-replace
+            description="Change to 1.7.1"
+            family="Update versions"
+            oldString="1.6.1"
+            replacement="1.7.1"/>
+        <location
+            file="${:app*projectDir}/build.gradle"
+            line="29"
+            column="20"
+            startOffset="528"
+            endLine="29"
+            endColumn="56"
+            endOffset="564"/>
+    </incident>
+
+    <incident
+        id="Overdraw"
+        severity="warning"
+        message="Possible overdraw: Root element paints background `#0f0f23` with a theme that also paints a background (inferred theme is `@style/Theme.AppCompat.Light.NoActionBar`)">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*resDir*0}/layout/activity_main.xml"
+            line="8"
+            column="5"
+            startOffset="306"
+            endLine="8"
+            endColumn="33"
+            endOffset="334"/>
+    </incident>
+
+</incidents>
