@@ -50,6 +50,13 @@ public class ScreenCaptureService extends Service {
     private static final String TAG = "BabyMonitor";
     private static final String CHANNEL_ID = "babymonitor_channel";
 
+    // Canal + ID de la notification d'alerte : informee quand la capture
+    // d'ecran s'arrete (processus tue apres un balayage des applications
+    // recentes, projection coupee par le systeme...) et qu'il faut rouvrir
+    // l'app pour relancer les photos.
+    private static final String ALERT_CHANNEL_ID = "babymonitor_alert";
+    private static final int ALERT_NOTIFICATION_ID = 3;
+
     private static final String SERVER_BASE_URL = "https://babymonitor-server.onrender.com/api";
     private static final String SERVER_COMMAND_URL = SERVER_BASE_URL + "/command";
     private static final String SERVER_UPLOAD_URL  = SERVER_BASE_URL + "/upload";
@@ -57,12 +64,11 @@ public class ScreenCaptureService extends Service {
     private static final String SERVER_AUDIO_UPLOAD_URL = SERVER_BASE_URL + "/audio-upload";
 
     // ---- Surveillance audio (micro) ----
-    // Le telephone enregistre des segments courts (2s) en AAC (MPEG-4) et les
-    // envoie au serveur des qu'ils sont termines. La page web joue le segment le
-    // plus recent en continu : c'est une ecoute quasi en direct, sans avoir a
-    // maintenir un vrai flux streaming (plus fragile). Des segments de 2s (au
-    // lieu de 3s) reduisent la latence d'ecoute d'environ une seconde.
-    private static final long AUDIO_CHUNK_MS = 2_000;
+    // Enregistrement CONTINU : la page web demarre ("Activer le micro") et
+    // arrete ("Couper le micro") l'enregistrement. Le telephone enregistre en
+    // continu tant que la commande le demande, puis finalise et envoie un SEUL
+    // fichier AAC (MPEG-4) a l'arret : la page web peut alors lire (et
+    // rembobiner) la totalite de la session enregistree.
     private static final int AUDIO_SAMPLE_RATE = 44_100;
     private static final int AUDIO_BITRATE = 64_000;
 
@@ -157,6 +163,19 @@ public class ScreenCaptureService extends Service {
     // pas couper l'ecoute pendant un cold start de Render.
     private volatile boolean lastKnownMic = false;
 
+    // Vrai quand un enregistrement micro est en cours (mis a jour par la boucle
+    // micro uniquement).
+    private volatile boolean micRecording = false;
+
+    // MediaRecorder et fichier de l'enregistrement en cours : uniquement
+    // manipules par la boucle micro.
+    private MediaRecorder micRecorder;
+    private File micFile;
+
+    // Enregistrements termines dont l'envoi a echoue, en attente d'un nouvel
+    // essai (micro coupe). Uniquement manipules par la boucle micro.
+    private final List<File> pendingAudioUploads = new ArrayList<>();
+
     // Vrai quand le service tourne en mode audio seul (pas de projection).
     private volatile boolean audioOnlyMode = false;
 
@@ -187,6 +206,7 @@ public class ScreenCaptureService extends Service {
 
         try {
             createNotificationChannel();
+            createAlertChannel();
             startForeground(NOTIFICATION_ID, buildNotification());
         } catch (Exception e) {
             showToast("ERREUR notif: " + e.getMessage());
@@ -204,11 +224,22 @@ public class ScreenCaptureService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            // Service relance par Android (START_STICKY) : la projection (mode
-            // complet) est perdue sans l'accord de l'utilisateur, mais on ne
-            // coupe jamais la liaison : on reprend en surveillance audio seule.
+            // Service relance par Android (START_STICKY) apres un balayage des
+            // applications recentes / tuerie du processus : la projection (mode
+            // complet) est perdue et ne peut PAS etre restauree sans un nouveau
+            // consentement de l'utilisateur (jeton MediaProjection a usage
+            // unique). On ne coupe jamais la liaison : on reprend en surveillance
+            // audio seule, et on alerte l'utilisateur pour qu'il rouvre l'app et
+            // relance les photos.
+            // On n'alerte que si la surveillance tournait en mode COMPLET avant
+            // la mort du processus : si on etait deja en repli audio seul,
+            // l'utilisateur est deja au courant.
+            boolean wasFullMode = !isAudioOnlyMode(this);
             Log.i(TAG, "Relance START_STICKY : reprise en mode audio seul");
             startAudioOnlySurveillance();
+            if (wasFullMode) {
+                notifyCaptureStopped();
+            }
             return START_STICKY;
         }
 
@@ -268,10 +299,26 @@ public class ScreenCaptureService extends Service {
             setupImageReader();
             startCaptureLoop();
             beginLoops();
+            // Mode complet retabli (ou lance) : on rafraichit la notification pour
+            // qu'elle ne reste pas bloquee sur "audio seul".
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_ID, buildNotification());
+            }
         } catch (Exception e) {
-            showToast("ERREUR demarrage: " + e.getMessage());
-            Log.e(TAG, "Crash demarrage", e);
-            stopSelf();
+            Log.e(TAG, "Erreur demarrage capture ecran", e);
+            if (loopsStarted) {
+                // Le service tournait deja (repli audio seul) et la relance de la
+                // capture ecran a echoue : on ne coupe PAS la liaison audio, on
+                // retombe simplement en audio seul.
+                showToast("Relance capture ecran impossible : audio seul conserve");
+                startAudioOnlySurveillance();
+            } else {
+                // Premier lancement en echec (service pas encore demarre) : on
+                // arrete proprement.
+                showToast("ERREUR demarrage: " + e.getMessage());
+                stopSelf();
+            }
         }
 
         return START_STICKY;
@@ -313,6 +360,9 @@ public class ScreenCaptureService extends Service {
         captureExecutor.shutdownNow();
         captureExecutor = Executors.newSingleThreadExecutor();
         startAudioOnlySurveillance();
+        // Le lien audio continue, mais les photos sont coupees : on previient
+        // l'utilisateur pour qu'il rouvre l'app et relance la capture ecran.
+        notifyCaptureStopped();
     }
 
     // Le service a ete lance au moins une fois : le BootReceiver peut alors
@@ -325,6 +375,15 @@ public class ScreenCaptureService extends Service {
     static boolean isAppConfigured(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREFS_APP_STARTED, false);
+    }
+
+    // True si le service tourne actuellement en mode audio seul (repli apres
+    // perte de la projection). Utilise par MainActivity : si l'app est rouverte
+    // alors que le service est en repli, on redemande le consentement ecran pour
+    // retrouver les photos (sinon l'utilisateur resterait bloque en audio seul).
+    static boolean isAudioOnlyMode(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(PREFS_AUDIO_ONLY, false);
     }
 
     // Demarre une seule fois les boucles partagees (commande serveur + micro),
@@ -588,29 +647,32 @@ public class ScreenCaptureService extends Service {
         }
     }
 
-    // ---- Surveillance audio : enregistre un segment de 2s et l'envoie ----
+    // ---- Surveillance audio : enregistrement continu (demarre/arrete par la page web) ----
 
     private void startMicLoop() {
         micExecutor.execute(() -> {
             while (isRunning) {
                 try {
                     if (!lastKnownMic) {
+                        // Commande "micro coupe" : si un enregistrement tournait
+                        // encore, on le finalise et on l'envoie au serveur.
+                        if (micRecording) {
+                            stopAndUploadMicRecording();
+                        }
+                        // On en profite pour renvoyer d'eventuels enregistrements
+                        // dont l'envoi avait echoue.
+                        flushPendingAudioUploads();
                         Thread.sleep(500);
                         continue;
                     }
 
-                    File chunk = recordAudioChunk();
-                    if (chunk != null) {
-                        uploadAudioChunk(chunk);
-                        // best effort : on supprime le fichier local apres envoi
-                        if (!chunk.delete()) {
-                            Log.w(TAG, "Nettoyage fichier audio impossible : " + chunk.getName());
-                        }
-                    } else {
-                        // Echec (permission refusee, micro occupe...) : on attend
-                        // avant de reessayer pour eviter une boucle active inutile.
-                        Thread.sleep(1_000);
+                    if (!micRecording) {
+                        startMicRecording();
                     }
+                    // L'enregistrement tourne : on attend la prochaine mise a jour
+                    // de la commande (faite par l'envoyeur, ~2s) pour detecter
+                    // l'arret demande depuis la page web.
+                    Thread.sleep(500);
                 } catch (InterruptedException e) {
                     Log.i(TAG, "Boucle micro arretee");
                     break;
@@ -620,62 +682,103 @@ public class ScreenCaptureService extends Service {
                     Log.e(TAG, "Erreur cycle micro (on continue)", e);
                 }
             }
+            // Arret du service : on finalise un enregistrement en cours (best effort).
+            if (micRecording) {
+                stopAndUploadMicRecording();
+            }
         });
     }
 
-    // Enregistre AUDIO_CHUNK_MS de son via le micro (MediaRecorder, AAC/MPEG-4)
-    // dans un fichier temporaire. Retourne null si l'enregistrement a echoue
-    // (permission micro refusee, micro occupe...) : on reessayera au cycle suivant.
-    private File recordAudioChunk() {
+    // Demarre l'enregistrement continu du micro (MediaRecorder, AAC/MPEG-4) dans
+    // un fichier temporaire. Si le demarrage echoue (permission refusee, micro
+    // occupe...), on reessayera au cycle suivant.
+    private void startMicRecording() {
         boolean micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
         if (!micGranted) {
             if (!micPermissionLogged) {
                 micPermissionLogged = true;
-                Log.w(TAG, "Permission micro refusee : surveillance audio inactive");
+                Log.w(TAG, "Permission micro refusee : enregistrement audio impossible");
             }
-            return null;
+            return;
         }
         micPermissionLogged = false;
 
-        File out = new File(getCacheDir(), "audio_" + System.currentTimeMillis() + ".m4a");
-        MediaRecorder recorder = null;
+        micFile = new File(getCacheDir(), "audio_" + System.currentTimeMillis() + ".m4a");
         try {
-            recorder = new MediaRecorder();
+            MediaRecorder recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioSamplingRate(AUDIO_SAMPLE_RATE);
             recorder.setAudioEncodingBitRate(AUDIO_BITRATE);
-            recorder.setOutputFile(out.getAbsolutePath());
+            recorder.setOutputFile(micFile.getAbsolutePath());
             recorder.prepare();
             recorder.start();
-
-            Thread.sleep(AUDIO_CHUNK_MS);
-
-            recorder.stop();
-            recorder.release();
-            recorder = null;
-            return out;
+            micRecorder = recorder;
+            micRecording = true;
+            Log.i(TAG, "Enregistrement micro demarre (" + micFile.getName() + ")");
         } catch (Exception e) {
-            Log.e(TAG, "Erreur enregistrement audio", e);
-            if (out.exists() && !out.delete()) {
+            Log.e(TAG, "Erreur demarrage enregistrement audio", e);
+            try {
+                recorder.release();
+            } catch (Exception ignored) {
+                // deja libere ou non demarre
+            }
+            if (micFile.exists() && !micFile.delete()) {
                 Log.w(TAG, "Nettoyage fichier audio partiel impossible");
             }
-            return null;
-        } finally {
-            if (recorder != null) {
-                try {
-                    recorder.release();
-                } catch (Exception ignored) {
-                    // deja libere ou non demarre
+            micFile = null;
+        }
+    }
+
+    // Finalise l'enregistrement en cours et envoie le fichier complet au serveur
+    // (best effort). MediaRecorder.stop() echoue si l'enregistrement est trop
+    // court : on jette alors le fichier partiel, sans envoi.
+    private void stopAndUploadMicRecording() {
+        micRecording = false;
+        MediaRecorder recorder = micRecorder;
+        micRecorder = null;
+        File file = micFile;
+        micFile = null;
+        if (recorder == null || file == null) return;
+
+        try {
+            recorder.stop();
+            recorder.release();
+            if (file.exists() && file.length() > 0) {
+                // On ne supprime le fichier local que si l'envoi a reussi : en
+                // cas d'echec (serveur injoignable, reseau coupe...), la session
+                // est conservee et sera renvoyee au prochain cycle micro.
+                if (uploadAudioFile(file)) {
+                    if (!file.delete()) {
+                        Log.w(TAG, "Nettoyage fichier audio impossible : " + file.getName());
+                    }
+                } else {
+                    pendingAudioUploads.add(file);
+                    Log.w(TAG, "Envoi audio echoue, conserve pour nouvel essai : " + file.getName());
                 }
+            } else if (file.exists() && !file.delete()) {
+                Log.w(TAG, "Nettoyage fichier audio vide impossible");
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Arret enregistrement audio echoue (trop court ?)", e);
+            try {
+                recorder.release();
+            } catch (Exception ignored) {
+                // deja libere ou non demarre
+            }
+            if (file.exists() && !file.delete()) {
+                Log.w(TAG, "Nettoyage fichier audio partiel impossible");
             }
         }
     }
 
-    // Envoie un segment audio au serveur (multipart, champ "file").
-    private void uploadAudioChunk(File chunk) {
+    // Envoie un fichier audio au serveur (multipart, champ "file"). Retourne
+    // true si le serveur a accepte le fichier. Les timeouts sont larges : un
+    // enregistrement continu peut representer plusieurs minutes, voire des
+    // heures de son.
+    private boolean uploadAudioFile(File chunk) {
         HttpURLConnection conn = null;
         try {
             String boundary = "----BabyMonitorAudioBoundary" + System.currentTimeMillis();
@@ -684,8 +787,8 @@ public class ScreenCaptureService extends Service {
             conn.setDoOutput(true);
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(300000);
 
             DataOutputStream dos = new DataOutputStream(conn.getOutputStream());
             dos.writeBytes("--" + boundary + "\r\n");
@@ -708,14 +811,43 @@ public class ScreenCaptureService extends Service {
             dos.close();
 
             if (conn.getResponseCode() == 200) {
-                Log.i(TAG, "Segment audio envoye (" + chunk.getName() + ")");
+                Log.i(TAG, "Enregistrement audio envoye (" + chunk.getName() + ")");
+                return true;
             } else {
                 Log.w(TAG, "Echec envoi audio, code " + conn.getResponseCode());
+                return false;
             }
         } catch (IOException e) {
             Log.e(TAG, "Erreur envoi audio", e);
+            return false;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    // Renvoie (best effort) les enregistrements dont l'envoi a echoue au cycle
+    // precedent, quand le micro est coupe (aucune boucle active : on reessaie a
+    // chaque cycle tant que la liste n'est pas vide).
+    private void flushPendingAudioUploads() {
+        while (!pendingAudioUploads.isEmpty()) {
+            File f = pendingAudioUploads.get(0);
+            // Fichier disparu (cache nettoye par le systeme) : on le retire.
+            if (!f.exists() || f.length() == 0) {
+                if (f.exists() && !f.delete()) {
+                    Log.w(TAG, "Nettoyage fichier audio impossible : " + f.getName());
+                }
+                pendingAudioUploads.remove(0);
+                continue;
+            }
+            if (uploadAudioFile(f)) {
+                if (!f.delete()) {
+                    Log.w(TAG, "Nettoyage fichier audio impossible : " + f.getName());
+                }
+                pendingAudioUploads.remove(0);
+            } else {
+                // echec : on reessayera au prochain cycle
+                return;
+            }
         }
     }
 
@@ -770,10 +902,12 @@ public class ScreenCaptureService extends Service {
         // de statut (importance MIN). Android oblige a l'afficher tant que le
         // service tourne : on ne peut pas la supprimer completement. (Sur Android
         // 13+, l'utilisateur peut la balayer manuellement.) L'ID de l'appareil
-        // reste visible dans le toast affiche au lancement de l'app.
+        // est inclus : sans interface, c'est le moyen de le retrouver pour la
+        // page web de controle.
+        String idText = deviceId == null || deviceId.isEmpty() ? "" : " - ID: " + deviceId;
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("BabyMonitor actif")
-                .setContentText(audioOnlyMode ? "Surveillance audio en cours" : "Surveillance en cours")
+                .setContentText((audioOnlyMode ? "Surveillance audio en cours" : "Surveillance en cours") + idText)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .setContentIntent(pendingIntent)
                 .setOngoing(true)
@@ -800,6 +934,53 @@ public class ScreenCaptureService extends Service {
         }
     }
 
+    private void createAlertChannel() {
+        // IMPORTANCE_HIGH mais sans son ni vibration : l'alerte est visible et
+        // prioritaire, sans reveiller la maison la nuit.
+        NotificationChannel channel = new NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "BabyMonitor - Alerte",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        channel.setDescription("Alerte quand la capture d'ecran s'arrete");
+        channel.setSound(null, null);
+        channel.enableVibration(false);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.createNotificationChannel(channel);
+        }
+    }
+
+    // Alerte quand les photos se sont arretees (capture d'ecran perdue apres un
+    // balayage des applications recentes, projection coupee par le systeme...).
+    // Un simple toucher ouvre l'app, qui redemande automatiquement le
+    // consentement et relance la capture ecran + micro.
+    private void notifyCaptureStopped() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) return;
+
+            Intent launchIntent = new Intent(this, MainActivity.class);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                    this, 1, launchIntent, PendingIntent.FLAG_IMMUTABLE);
+
+            String text = "Les photos se sont arretees (capture d'ecran coupee). Touche pour relancer la capture ecran + micro.";
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_menu_camera)
+                    .setContentTitle("Capture d'ecran arretee")
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                    .setContentIntent(pendingIntent)
+                    .setAutoCancel(true)
+                    .setSilent(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+            nm.notify(ALERT_NOTIFICATION_ID, builder.build());
+        } catch (Exception e) {
+            Log.w(TAG, "Notification d'alerte impossible : " + e.getMessage());
+        }
+    }
+
     // L'utilisateur a efface l'app des applications recentes (balayage dans le
     // gestionnaire de taches) : grace a android:stopWithTask="false" (manifeste),
     // le systeme n'arrete PAS le service et la surveillance (ecran + micro)
@@ -808,7 +989,8 @@ public class ScreenCaptureService extends Service {
     // le consentement de l'utilisateur (relancer creerait une session invalide).
     // Si le processus est tue quand meme (manque de memoire, constructeur
     // agressif), START_STICKY relance automatiquement le service en mode audio
-    // seul, ce qui preserve au moins la liaison audio.
+    // seul (liaison audio preservee) et une alerte invite a rouvrir l'app :
+    // MainActivity redemande alors automatiquement le consentement ecran.
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
