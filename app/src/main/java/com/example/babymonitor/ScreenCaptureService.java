@@ -705,8 +705,12 @@ public class ScreenCaptureService extends Service {
         micPermissionLogged = false;
 
         micFile = new File(getCacheDir(), "audio_" + System.currentTimeMillis() + ".m4a");
+        // Declare hors du try : le MediaRecorder partiellement configure doit
+        // pouvoir etre libere dans le catch (declare dans le try, la variable
+        // serait hors de portee du bloc catch -> erreur de compilation).
+        MediaRecorder recorder = null;
         try {
-            MediaRecorder recorder = new MediaRecorder();
+            recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
@@ -720,10 +724,12 @@ public class ScreenCaptureService extends Service {
             Log.i(TAG, "Enregistrement micro demarre (" + micFile.getName() + ")");
         } catch (Exception e) {
             Log.e(TAG, "Erreur demarrage enregistrement audio", e);
-            try {
-                recorder.release();
-            } catch (Exception ignored) {
-                // deja libere ou non demarre
+            if (recorder != null) {
+                try {
+                    recorder.release();
+                } catch (Exception ignored) {
+                    // deja libere ou non demarre
+                }
             }
             if (micFile.exists() && !micFile.delete()) {
                 Log.w(TAG, "Nettoyage fichier audio partiel impossible");
