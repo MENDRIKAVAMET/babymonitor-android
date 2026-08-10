@@ -7,12 +7,12 @@
         message="Using `getString` to get device identifiers is not recommended">
         <location
             file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/MainActivity.java"
-            line="58"
+            line="61"
             column="27"
-            startOffset="2329"
-            endLine="58"
+            startOffset="2397"
+            endLine="61"
             endColumn="102"
-            endOffset="2404"/>
+            endOffset="2472"/>
     </incident>
 
     <incident
@@ -21,12 +21,12 @@
         message="Using `getString` to get device identifiers is not recommended">
         <location
             file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/com/example/babymonitor/ScreenCaptureService.java"
-            line="201"
+            line="216"
             column="20"
-            startOffset="9417"
-            endLine="201"
+            startOffset="10264"
+            endLine="216"
             endColumn="95"
-            endOffset="9492"/>
+            endOffset="10339"/>
     </incident>
 
     <incident

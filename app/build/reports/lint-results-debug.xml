@@ -15,7 +15,7 @@
         errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java"
-            line="211"
+            line="269"
             column="49"/>
     </issue>
 
@@ -49,7 +49,7 @@
         errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/MainActivity.java"
-            line="58"
+            line="61"
             column="27"/>
     </issue>
 
@@ -67,7 +67,7 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="/mnt/mounted/baby-monitor-project/android/app/src/main/java/com/example/babymonitor/ScreenCaptureService.java"
-            line="201"
+            line="216"
             column="20"/>
     </issue>
 

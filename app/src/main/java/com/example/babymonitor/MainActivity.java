@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -14,6 +15,8 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+
+import java.util.Locale;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
@@ -182,6 +185,61 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // Sur Huawei/Xiaomi/Oppo/Vivo..., le "demarrage automatique" est une
+    // permission manuelle par application, indispensable pour survivre au
+    // balayage des applications recentes et au gestionnaire de batterie : aucune
+    // app ne peut se l'accorder elle-meme. On ouvre donc l'ecran de reglage
+    // correspondant UNE seule fois (persiste), avec un message d'explication.
+    private void openOemAutoStartSettings() {
+        SharedPreferences prefs = getSharedPreferences(ScreenCaptureService.PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean("oem_guidance_shown", false)) return;
+        prefs.edit().putBoolean("oem_guidance_shown", true).apply();
+
+        String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.US);
+        Intent target = null;
+        if (manufacturer.contains("huawei") || manufacturer.contains("honor")) {
+            // EMUI/HarmonyOS : liste de demarrage automatique (autostart).
+            target = new Intent().setClassName("com.huawei.systemmanager",
+                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity");
+        } else if (manufacturer.contains("xiaomi") || manufacturer.contains("redmi")) {
+            // MIUI : securite -> autorisations -> demarrage automatique.
+            target = new Intent().setClassName("com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity");
+        } else if (manufacturer.contains("oppo") || manufacturer.contains("realme")) {
+            // ColorOS : securite -> demarrage automatique des apps.
+            target = new Intent().setClassName("com.coloros.safecenter",
+                    "com.coloros.safecenter.startupapp.StartupAppListActivity");
+        } else if (manufacturer.contains("vivo") || manufacturer.contains("iqoo")) {
+            // Funtouch OS : gestionnaire de demarrage en arriere-plan.
+            target = new Intent().setClassName("com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity");
+        } else if (manufacturer.contains("oneplus")) {
+            target = new Intent().setClassName("com.oneplus.security",
+                    "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity");
+        } else if (manufacturer.contains("samsung")) {
+            target = new Intent().setClassName("com.samsung.android.sm",
+                    "com.samsung.android.sm.app.dashboard.SmartManagerDashBoardActivity");
+        } else if (manufacturer.contains("meizu")) {
+            target = new Intent().setClassName("com.meizu.safe",
+                    "com.meizu.safe.permission.SmartBGActivity");
+        }
+        if (target == null) return; // constructeur sans contrainte particuliere
+
+        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            // L'ecran exact n'existe pas sur toutes les versions de la ROM : on
+            // tente de l'ouvrir et on ignore silencieusement l'echec (l'app reste
+            // protegee par START_STICKY, stopWithTask=false et le BootReceiver).
+            // Les packages sont declares dans <queries> (visibilite Android 11+).
+            startActivity(target);
+            Toast.makeText(this,
+                    "Autorise le demarrage automatique et desactive l'optimisation batterie pour BabyMonitor : sinon le service peut etre coupe par le gestionnaire de batterie.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception ignored) {
+            // Reglage introuvable sur cette version de la ROM : rien a faire.
+        }
+    }
+
     // Exemption de l'optimisation de la batterie : sur beaucoup de constructeurs
     // (Xiaomi, Samsung, Huawei, Oppo...), le gestionnaire de batterie tue les
     // apps en arriere-plan meme quand un service en avant-plan tourne, ce qui
@@ -264,6 +322,12 @@ public class MainActivity extends AppCompatActivity {
 
             Toast.makeText(this, "BabyMonitor actif", Toast.LENGTH_SHORT).show();
             finish();
+
+            // Une fois la surveillance lancee, guide l'utilisateur vers le
+            // demarrage automatique du constructeur (EMUI/Huawei, MIUI/Xiaomi,
+            // ColorOS, FunTouch...). Sans cette autorisation MANUELLE, le
+            // gestionnaire de batterie peut tuer le service meme en avant-plan.
+            new Handler(Looper.getMainLooper()).postDelayed(this::openOemAutoStartSettings, 1500);
 
         } else {
             // Capture refusee : on reste sur l'ecran (sans interface) et on

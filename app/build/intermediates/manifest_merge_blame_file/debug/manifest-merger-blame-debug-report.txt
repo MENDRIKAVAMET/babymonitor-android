@@ -35,105 +35,187 @@
 19    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 19-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:12:5-95
 19-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:12:22-92
-20
-21    <permission
-21-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:22:5-24:47
-22        android:name="com.example.babymonitor.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-22-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:23:9-81
-23        android:protectionLevel="signature" />
-23-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:24:9-44
-24
-25    <uses-permission android:name="com.example.babymonitor.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-25-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:26:5-97
-25-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:26:22-94
-26
-27    <application
-27-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:14:5-46:19
-28        android:allowBackup="true"
-28-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:15:9-35
-29        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
-29-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:28:18-86
-30        android:debuggable="true"
-31        android:extractNativeLibs="true"
-32        android:icon="@mipmap/ic_launcher"
-32-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:16:9-43
-33        android:label="@string/app_name"
-33-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:18:9-41
-34        android:roundIcon="@mipmap/ic_launcher"
-34-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:17:9-48
-35        android:theme="@style/Theme.AppCompat.Light.NoActionBar" >
-35-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:19:9-65
-36        <activity
-36-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:21:9-29:20
-37            android:name="com.example.babymonitor.MainActivity"
-37-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:22:13-41
-38            android:exported="true"
-38-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:23:13-36
-39            android:launchMode="singleTask" >
-39-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:24:13-44
-40            <intent-filter>
-40-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:25:13-28:29
-41                <action android:name="android.intent.action.MAIN" />
-41-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:26:17-69
-41-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:26:25-66
+20    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+20-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:13:5-89
+20-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:13:22-86
+21    <!--
+22         Alarme exacte de relance du watchdog : accordee par defaut sur Android
+23         12/13, a accorder par l'utilisateur (Alarmes et rappels) sur 14+. Sans
+24         elle, le repli inexact de ServiceRestarter prend le relais.
+25    -->
+26    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+26-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:17:5-79
+26-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:17:22-76
+27
+28    <!--
+29         Packages des reglages constructeurs (demarrage automatique) interroges
+30         par resolveActivity : depuis Android 11, la visibilite des packages est
+31         restreinte et doit etre declaree explicitement.
+32    -->
+33    <queries>
+33-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:22:5-30:15
+34        <package android:name="com.huawei.systemmanager" />
+34-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:23:9-60
+34-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:23:18-57
+35        <package android:name="com.miui.securitycenter" />
+35-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:24:9-59
+35-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:24:18-56
+36        <package android:name="com.coloros.safecenter" />
+36-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:25:9-58
+36-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:25:18-55
+37        <package android:name="com.vivo.permissionmanager" />
+37-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:26:9-62
+37-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:26:18-59
+38        <package android:name="com.oneplus.security" />
+38-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:27:9-56
+38-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:27:18-53
+39        <package android:name="com.samsung.android.sm" />
+39-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:28:9-58
+39-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:28:18-55
+40        <package android:name="com.meizu.safe" />
+40-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:29:9-50
+40-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:29:18-47
+41    </queries>
 42
-43                <category android:name="android.intent.category.LAUNCHER" />
-43-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:27:17-77
-43-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:27:27-74
-44            </intent-filter>
-45        </activity>
+43    <permission
+43-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:22:5-24:47
+44        android:name="com.example.babymonitor.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+44-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:23:9-81
+45        android:protectionLevel="signature" />
+45-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:24:9-44
 46
-47        <service
-47-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:31:9-35:40
-48            android:name="com.example.babymonitor.ScreenCaptureService"
-48-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:32:13-49
-49            android:exported="false"
-49-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:35:13-37
-50            android:foregroundServiceType="mediaProjection|microphone"
-50-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:33:13-71
-51            android:stopWithTask="false" />
-51-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:34:13-41
-52
-53        <receiver
-53-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:37:9-45:20
-54            android:name="com.example.babymonitor.BootReceiver"
-54-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:38:13-41
-55            android:enabled="true"
-55-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:39:13-35
-56            android:exported="true" >
-56-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:40:13-36
-57            <intent-filter>
-57-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:41:13-44:29
-58                <action android:name="android.intent.action.BOOT_COMPLETED" />
-58-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:42:17-79
-58-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:42:25-76
-59                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-59-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:43:17-84
-59-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:43:25-81
-60            </intent-filter>
-61        </receiver>
-62
-63        <provider
-63-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:24:9-32:20
-64            android:name="androidx.startup.InitializationProvider"
-64-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:25:13-67
-65            android:authorities="com.example.babymonitor.androidx-startup"
-65-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:26:13-68
-66            android:exported="false" >
-66-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:27:13-37
-67            <meta-data
-67-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:29:13-31:52
-68                android:name="androidx.emoji2.text.EmojiCompatInitializer"
-68-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:30:17-75
-69                android:value="androidx.startup" />
-69-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:31:17-49
-70            <meta-data
-70-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:31:13-33:52
-71                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
-71-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:32:17-78
-72                android:value="androidx.startup" />
-72-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:33:17-49
-73        </provider>
-74    </application>
-75
-76</manifest>
+47    <uses-permission android:name="com.example.babymonitor.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+47-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:26:5-97
+47-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:26:22-94
+48
+49    <application
+49-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:32:5-87:19
+50        android:allowBackup="true"
+50-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:33:9-35
+51        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+51-->[androidx.core:core:1.9.0] /home/mendrika/.gradle/caches/8.14/transforms/8ee156ce46034740c32e51f44ad1dc56/transformed/core-1.9.0/AndroidManifest.xml:28:18-86
+52        android:debuggable="true"
+53        android:extractNativeLibs="true"
+54        android:icon="@mipmap/ic_launcher"
+54-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:34:9-43
+55        android:label="@string/app_name"
+55-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:36:9-41
+56        android:roundIcon="@mipmap/ic_launcher"
+56-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:35:9-48
+57        android:theme="@style/Theme.AppCompat.Light.NoActionBar" >
+57-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:37:9-65
+58        <activity
+58-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:39:9-47:20
+59            android:name="com.example.babymonitor.MainActivity"
+59-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:40:13-41
+60            android:exported="true"
+60-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:41:13-36
+61            android:launchMode="singleTask" >
+61-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:42:13-44
+62            <intent-filter>
+62-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:43:13-46:29
+63                <action android:name="android.intent.action.MAIN" />
+63-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:44:17-69
+63-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:44:25-66
+64
+65                <category android:name="android.intent.category.LAUNCHER" />
+65-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:45:17-77
+65-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:45:27-74
+66            </intent-filter>
+67        </activity>
+68
+69        <service
+69-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:49:9-53:40
+70            android:name="com.example.babymonitor.ScreenCaptureService"
+70-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:50:13-49
+71            android:exported="false"
+71-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:53:13-37
+72            android:foregroundServiceType="mediaProjection|microphone"
+72-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:51:13-71
+73            android:stopWithTask="false" />
+73-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:52:13-41
+74
+75        <receiver
+75-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:55:9-63:20
+76            android:name="com.example.babymonitor.BootReceiver"
+76-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:56:13-41
+77            android:enabled="true"
+77-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:57:13-35
+78            android:exported="true" >
+78-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:58:13-36
+79            <intent-filter>
+79-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:59:13-62:29
+80                <action android:name="android.intent.action.BOOT_COMPLETED" />
+80-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:60:17-79
+80-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:60:25-76
+81                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+81-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:61:17-84
+81-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:61:25-81
+82            </intent-filter>
+83        </receiver>
+84
+85        <!--
+86             Gardien (watchdog) : PROCESSUS SEPARE (":guardian") pour survivre a
+87             la mort du processus principal. Il relance le service de surveillance
+88             s'il detecte sa disparition (heartbeat). specialUse : type de service
+89             en avant-plan sans capteur (Android 14+).
+90        -->
+91        <service
+91-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:69:9-78:19
+92            android:name="com.example.babymonitor.WatchdogGuardianService"
+92-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:70:13-52
+93            android:enabled="true"
+93-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:71:13-35
+94            android:exported="false"
+94-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:72:13-37
+95            android:foregroundServiceType="specialUse"
+95-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:73:13-55
+96            android:process=":guardian" >
+96-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:74:13-40
+97            <property
+97-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:75:13-77:74
+98                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+98-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:76:17-76
+99                android:value="relance automatique de la surveillance" />
+99-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:77:17-71
+100        </service>
+101
+102        <!--
+103             Recoit les alarmes de relance dans le processus gardien (exemption
+104             temporaire Android 12+ pour demarrer un service en avant-plan).
+105        -->
+106        <receiver
+106-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:82:9-86:43
+107            android:name="com.example.babymonitor.AlarmRestartReceiver"
+107-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:83:13-49
+108            android:enabled="true"
+108-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:84:13-35
+109            android:exported="false"
+109-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:85:13-37
+110            android:process=":guardian" />
+110-->/mnt/mounted/baby-monitor-project/android/app/src/main/AndroidManifest.xml:86:13-40
+111
+112        <provider
+112-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:24:9-32:20
+113            android:name="androidx.startup.InitializationProvider"
+113-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:25:13-67
+114            android:authorities="com.example.babymonitor.androidx-startup"
+114-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:26:13-68
+115            android:exported="false" >
+115-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:27:13-37
+116            <meta-data
+116-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:29:13-31:52
+117                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+117-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:30:17-75
+118                android:value="androidx.startup" />
+118-->[androidx.emoji2:emoji2:1.2.0] /home/mendrika/.gradle/caches/8.14/transforms/1b4ce947cbe73185f6464dd7aa2fd652/transformed/emoji2-1.2.0/AndroidManifest.xml:31:17-49
+119            <meta-data
+119-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:31:13-33:52
+120                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+120-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:32:17-78
+121                android:value="androidx.startup" />
+121-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/mendrika/.gradle/caches/8.14/transforms/bbd0042547fa2440fd8a5c603ca539a8/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:33:17-49
+122        </provider>
+123    </application>
+124
+125</manifest>
