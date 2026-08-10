@@ -14,7 +14,6 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
-import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
@@ -29,10 +28,10 @@ public class MainActivity extends AppCompatActivity {
     private static final int MIC_PERMISSION_REQUEST_CODE = 300;
     private MediaProjectionManager projectionManager;
 
-    // Lancement automatique : des l'ouverture de l'app, la capture
-    // ecran + micro est proposee directement (plus besoin de cliquer d'abord
-    // sur le bouton). Le dialogue systeme de consentement de projection reste
-    // obligatoire : c'est le seul "clic" final demande par Android.
+    // Pas d'interface : des l'ouverture de l'app, tout s'execute tout seul.
+    // La capture ecran + micro est toujours lancee (jamais de mode "micro seul").
+    // Le dialogue systeme de consentement de projection reste obligatoire :
+    // c'est le seul "clic" final demande par Android.
     private boolean autoLaunchHandled = false;
 
     // Nombre de dialogues de permission encore en attente de reponse : le
@@ -41,10 +40,13 @@ public class MainActivity extends AppCompatActivity {
     private int pendingPermissionRequests = 0;
     private boolean launchPending = false;
 
-    // Vrai des qu'un consentement de capture a ete demande (bouton ou
-    // lancement automatique) : evite de demander deux fois si l'utilisateur
-    // clique sur un bouton pendant le petit delai du lancement automatique.
+    // Vrai des qu'un consentement de capture a ete demande (lancement
+    // automatique) : evite de demander deux fois.
     private boolean consentLaunchRequested = false;
+
+    // L'exemption batterie est demandee une seule fois par ouverture (il n'y a
+    // plus de bouton pour le faire a la main).
+    private boolean batteryExemptionRequested = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,45 +65,39 @@ public class MainActivity extends AppCompatActivity {
         projectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
 
         requestPermissions();
-
-        // Mode complet : capture d'ecran + micro (dialogue systeme de projection).
-        Button btnFull = findViewById(R.id.btnFullMode);
-        btnFull.setOnClickListener(v -> {
-            consentLaunchRequested = true;
-            startActivityForResult(
-                    projectionManager.createScreenCaptureIntent(), REQUEST_CODE);
-        });
-
-        // Mode "micro seul" : demarre le service directement, sans capture
-        // d'ecran ni dialogue systeme. L'ecoute audio fonctionne alors de facon
-        // independante de la projection (elle ne s'arrete pas si la projection
-        // est coupee par le systeme).
-        Button btnAudio = findViewById(R.id.btnAudioOnly);
-        btnAudio.setOnClickListener(v -> startAudioOnly());
-
-        // Exemption batterie : evite que le constructeur ne coupe la
-        // surveillance quand l'app tourne en arriere-plan. Le libelle du bouton
-        // est rafraichi dans onResume (appele juste apres onCreate et au retour
-        // des reglages).
-        Button btnStayActive = findViewById(R.id.btnStayActive);
-        btnStayActive.setOnClickListener(v -> requestBatteryOptimizationExemption());
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         maybeAutoStartSurveillance();
-        updateStayActiveButton();
+        maybeRequestBatteryExemption();
     }
 
     // Au premier affichage de l'app, propose automatiquement la surveillance
-    // ecran + micro (sans clic prealable sur le bouton). Si le service tourne
+    // ecran + micro (sans clic prealable sur un bouton). Si le service tourne
     // deja, on ne redemande rien.
     private void maybeAutoStartSurveillance() {
         if (autoLaunchHandled) return;
         autoLaunchHandled = true;
 
         if (isScreenCaptureServiceRunning()) {
+            // Si le service a bascule en repli "audio seul" (processus tue apres
+            // un balayage des applications recentes, projection coupee...), on
+            // redemande le consentement ecran pour retablir les photos : sans
+            // cela, l'utilisateur resterait bloque en audio seul sans aucun
+            // moyen de relancer la capture (aucune interface).
+            if (ScreenCaptureService.isAudioOnlyMode(this)) {
+                Log.i(TAG, "Service en repli audio seul : relance de la capture ecran");
+                Toast.makeText(this, "Relance de la capture ecran...", Toast.LENGTH_SHORT).show();
+                if (pendingPermissionRequests > 0) {
+                    launchPending = true;
+                    return;
+                }
+                launchScreenCaptureConsent();
+                return;
+            }
+
             Log.i(TAG, "Service deja actif : pas de relance automatique");
             Toast.makeText(this, "Surveillance deja active", Toast.LENGTH_SHORT).show();
             return;
@@ -123,8 +119,13 @@ public class MainActivity extends AppCompatActivity {
         // ignore par le systeme.
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
-            if (isScreenCaptureServiceRunning()) return;
-            if (consentLaunchRequested) return; // deja lance via un bouton
+            // Si le service tourne deja en mode COMPLET, inutile de redemander.
+            // En mode repli "audio seul", on autorise la re-demande pour
+            // relancer les photos (voir maybeAutoStartSurveillance).
+            if (isScreenCaptureServiceRunning() && !ScreenCaptureService.isAudioOnlyMode(this)) {
+                return;
+            }
+            if (consentLaunchRequested) return; // deja lance
             consentLaunchRequested = true;
             startActivityForResult(
                     projectionManager.createScreenCaptureIntent(), REQUEST_CODE);
@@ -135,8 +136,8 @@ public class MainActivity extends AppCompatActivity {
     // seconde autorisation de capture quand l'app est re-ouverte). Depuis
     // Android 5, getRunningServices ne retourne que les services de notre app.
     // NB : si le service tourne en repli "audio seul" (projection perdue), on
-    // ne relance pas la capture automatiquement ici : l'utilisateur peut
-    // restaurer l'ecran via le bouton "Ecran + micro".
+    // relance la capture automatiquement a la re-ouverture (voir
+    // maybeAutoStartSurveillance).
     private boolean isScreenCaptureServiceRunning() {
         ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         if (manager == null) return false;
@@ -161,9 +162,9 @@ public class MainActivity extends AppCompatActivity {
                     NOTIF_PERMISSION_REQUEST_CODE);
         }
 
-        // Permission micro : necessaire pour la surveillance audio (le parent
-        // ecoute le bebe). Si elle est refusee, l'app fonctionne quand meme en
-        // mode visuel seul (capture d'ecran) : le micro sera simplement inactif.
+        // Permission micro : necessaire pour la surveillance audio. Si elle est
+        // refusee, l'app fonctionne quand meme en mode visuel (capture d'ecran) :
+        // l'enregistrement audio sera simplement inactif.
         // Sur Android 13+, on n'envoie la demande micro qu'une fois la demande
         // notification resolue (un seul dialogue systeme a la fois) : elle est
         // enchainee dans onRequestPermissionsResult.
@@ -176,27 +177,20 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void startAudioOnly() {
-        Intent serviceIntent = new Intent(this, ScreenCaptureService.class);
-        serviceIntent.putExtra(ScreenCaptureService.EXTRA_AUDIO_ONLY, true);
-        startForegroundService(serviceIntent);
+    // Exemption de l'optimisation de la batterie : sur beaucoup de constructeurs
+    // (Xiaomi, Samsung, Huawei, Oppo...), le gestionnaire de batterie tue les
+    // apps en arriere-plan meme quand un service en avant-plan tourne, ce qui
+    // coupe la surveillance. Demande automatiquement a l'ouverture car il n'y a
+    // plus d'interface pour la demander manuellement.
+    private void maybeRequestBatteryExemption() {
+        if (batteryExemptionRequested) return;
+        batteryExemptionRequested = true;
 
-        Toast.makeText(this, "Surveillance audio active", Toast.LENGTH_SHORT).show();
-        finish();
-    }
-
-    // Exemption de l'optimisation de la batterie : sur beaucoup de
-    // constructeurs (Xiaomi, Samsung, Huawei, Oppo...), le gestionnaire de
-    // batterie tue les apps en arriere-plan meme quand un service en
-    // avant-plan tourne, ce qui coupe la surveillance. L'exemption reduit
-    // fortement ce risque.
-    private void requestBatteryOptimizationExemption() {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm == null) return;
 
         if (pm.isIgnoringBatteryOptimizations(getPackageName())) {
-            Toast.makeText(this, "Deja exempte des optimisations de batterie",
-                    Toast.LENGTH_SHORT).show();
+            Log.i(TAG, "Deja exempte des optimisations de batterie");
             return;
         }
 
@@ -208,23 +202,13 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             // Certains constructeurs (Samsung...) ne supportent pas la demande
             // directe : on ouvre alors la liste des apps exemptables.
-            Toast.makeText(this, "Ouverture des reglages de batterie...", Toast.LENGTH_SHORT).show();
+            Log.w(TAG, "Ouverture des reglages de batterie a la place...");
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception ignored) {
                 Log.w(TAG, "Impossible d'ouvrir les reglages de batterie");
             }
         }
-    }
-
-    // Met a jour le libelle du bouton "Rester actif" selon que l'app est deja
-    // exemptee ou non (appele a l'ouverture et au retour des reglages).
-    private void updateStayActiveButton() {
-        Button btnStayActive = findViewById(R.id.btnStayActive);
-        if (btnStayActive == null) return;
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        boolean exempt = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-        btnStayActive.setText(exempt ? "Rester actif (deja exempte)" : "Rester actif");
     }
 
     @Override
@@ -257,6 +241,7 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == REQUEST_CODE && resultCode == RESULT_OK) {
+            // Toujours en mode complet : capture d'ecran + micro.
             Intent serviceIntent = new Intent(this, ScreenCaptureService.class);
             serviceIntent.putExtra("resultCode", resultCode);
             serviceIntent.putExtra("data", data);
@@ -266,10 +251,9 @@ public class MainActivity extends AppCompatActivity {
             finish();
 
         } else {
-            // Capture refusee : on reste sur l'ecran d'accueil pour permettre de
-            // reessayer (bouton "Ecran + micro") ou de choisir le mode
-            // "Micro seul", au lieu de fermer l'app.
-            Toast.makeText(this, "Capture refusee. Reessaie avec les boutons.", Toast.LENGTH_LONG).show();
+            // Capture refusee : on reste sur l'ecran (sans interface) et on
+            // explique comment reessayer, au lieu de fermer l'app.
+            Toast.makeText(this, "Capture refusee : la surveillance ne fonctionne pas sans ce consentement. Relance l'app pour reessayer.", Toast.LENGTH_LONG).show();
         }
     }
 }
