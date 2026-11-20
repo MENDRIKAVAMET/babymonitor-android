@@ -23,7 +23,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager; // NOUVEAU
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -128,7 +128,6 @@ public class ScreenCaptureService extends Service {
     private int lastResultCode = 0;
     private Intent lastFullLaunchData;
 
-    // NOUVEAU : Déclaration du WakeLock
     private PowerManager.WakeLock wakeLock;
 
     private void showToast(String msg) {
@@ -163,10 +162,11 @@ public class ScreenCaptureService extends Service {
         senderExecutor = Executors.newSingleThreadExecutor();
         micExecutor = Executors.newSingleThreadExecutor();
 
-        // NOUVEAU : Acquisition du WakeLock pour empêcher le CPU de dormir
+        // WakeLock : empeche le CPU de dormir pendant la surveillance.
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BabyMonitor::ServiceWakeLock");
+            wakeLock.setReferenceCounted(false);
             wakeLock.acquire();
         }
     }
@@ -174,6 +174,8 @@ public class ScreenCaptureService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
+            // Relance START_STICKY apres la mort du processus : le jeton
+            // MediaProjection est mort avec lui, on repart en audio seul.
             boolean wasFullMode = !isAudioOnlyMode(this);
             Log.i(TAG, "Relance START_STICKY : reprise en mode audio seul");
             startAudioOnlySurveillance();
@@ -814,19 +816,18 @@ public class ScreenCaptureService extends Service {
         restartServiceFromTaskRemoved();
     }
 
-    // CORRIGÉ : Utilise ServiceRestarter pour gérer Android 12+
+    // CORRIGE : apres un balayage des recents, le jeton MediaProjection est
+    // forcement mort (le processus est tue ou la projection coupee) et Android
+    // 14+ interdit de toute facon le demarrage d'un service avant-plan de type
+    // mediaProjection depuis l'arriere-plan. On relance donc TOUJOURS en audio
+    // seul : c'est le seul mode relancable sans l'utilisateur. Les photos
+    // reprendront quand il rouvrira l'app (notification d'alerte).
     private void restartServiceFromTaskRemoved() {
         try {
             Intent restart = new Intent(this, ScreenCaptureService.class);
-            if (!audioOnlyMode && lastFullLaunchData != null) {
-                restart.putExtra("resultCode", lastResultCode);
-                restart.putExtra("data", lastFullLaunchData);
-            } else {
-                restart.putExtra(EXTRA_AUDIO_ONLY, true);
-            }
-            // On utilise ton outil qui gère le repli sur l'Alarme
+            restart.putExtra(EXTRA_AUDIO_ONLY, true);
             ServiceRestarter.startForegroundServiceSafely(this, restart);
-            Log.i(TAG, "Relance via ServiceRestarter depuis onTaskRemoved");
+            Log.i(TAG, "Relance audio seule via ServiceRestarter depuis onTaskRemoved");
         } catch (Exception e) {
             Log.w(TAG, "Relance onTaskRemoved impossible : " + e.getMessage());
         }
@@ -855,12 +856,11 @@ public class ScreenCaptureService extends Service {
         if (virtualDisplay != null) virtualDisplay.release();
         if (imageReader != null) imageReader.close();
         if (mediaProjection != null) mediaProjection.stop();
-        
-        // NOUVEAU : Libération du WakeLock
+
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
-        
+
         super.onDestroy();
     }
 }

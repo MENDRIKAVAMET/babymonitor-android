@@ -1,24 +1,95 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Reseau -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- Alarme exacte de relance du watchdog : accordee par defaut sur Android
-         12/13, a accorder par l'utilisateur (Alarmes et rappels) sur 14+. Sans
-         elle, le repli inexact de ServiceRestarter prend le relais. -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
-    <!-- Packages des reglages constructeurs (demarrage automatique) interroges
-         par resolveActivity : depuis Android 11, la visibilite des packages est
-         restreinte et doit etre declaree explicitement. -->
+    <!-- Micro -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Notifications (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Service en avant-plan et types declares (obligatoire en targetSdk 34) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
+    <!-- Relance apres redemarrage / mise a jour -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Alarmes exactes : exemption temporaire de demarrage de service en
+         avant-plan depuis l'arriere-plan (Android 12+, refuse par defaut sur
+         14+ => demandee dans MainActivity). USE_EXACT_ALARM est accordee a
+         l'installation mais reservee par Google Play aux apps d'alarme :
+         garde-la pour l'APK installe a la main, retire-la pour un depot Play. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Empeche le CPU de dormir pendant la surveillance -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Exemption d'optimisation batterie (demandee dans MainActivity) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BabyMonitor"
+        tools:targetApi="34">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- stopWithTask="false" : le swipe des recents ne doit pas entrainer
+             l'arret du service (onTaskRemoved bascule en audio seul). -->
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone"
+            android:stopWithTask="false" />
+
+        <!-- Gardien dans un processus SEPARE (:guardian). -->
+        <service
+            android:name=".WatchdogGuardianService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"
+            android:process=":guardian"
+            android:stopWithTask="false" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- Variante HTC -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".AlarmRestartReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+    </application>
+
+    <!-- Visibilite des packages (Android 11+) : obligatoire pour que
+         setClassName vers les reglages constructeur fonctionne. -->
     <queries>
         <package android:name="com.huawei.systemmanager" />
         <package android:name="com.miui.securitycenter" />
@@ -29,60 +100,4 @@
         <package android:name="com.meizu.safe" />
     </queries>
 
-    <application
-        android:allowBackup="true"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
-        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
-
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <service
-            android:name=".ScreenCaptureService"
-            android:foregroundServiceType="mediaProjection|microphone"
-            android:stopWithTask="false"
-            android:exported="false" />
-
-        <receiver
-            android:name=".BootReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Gardien (watchdog) : PROCESSUS SEPARE (":guardian") pour survivre a
-             la mort du processus principal. Il relance le service de surveillance
-             s'il detecte sa disparition (heartbeat). specialUse : type de service
-             en avant-plan sans capteur (Android 14+). -->
-        <service
-            android:name=".WatchdogGuardianService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse"
-            android:process=":guardian">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="relance automatique de la surveillance" />
-        </service>
-
-        <!-- Recoit les alarmes de relance dans le processus gardien (exemption
-             temporaire Android 12+ pour demarrer un service en avant-plan). -->
-        <receiver
-            android:name=".AlarmRestartReceiver"
-            android:enabled="true"
-            android:exported="false"
-            android:process=":guardian" />
-    </application>
 </manifest>

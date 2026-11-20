@@ -2,6 +2,7 @@ package com.example.babymonitor;
 
 import android.Manifest;
 import android.app.ActivityManager;
+import android.app.AlarmManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -31,33 +32,25 @@ public class MainActivity extends AppCompatActivity {
     private static final int MIC_PERMISSION_REQUEST_CODE = 300;
     private MediaProjectionManager projectionManager;
 
-    // Pas d'interface : des l'ouverture de l'app, tout s'execute tout seul.
-    // La capture ecran + micro est toujours lancee (jamais de mode "micro seul").
-    // Le dialogue systeme de consentement de projection reste obligatoire :
-    // c'est le seul "clic" final demande par Android.
     private boolean autoLaunchHandled = false;
 
-    // Nombre de dialogues de permission encore en attente de reponse : le
-    // lancement automatique attend qu'ils soient tous resolus (Android
-    // n'affiche qu'un dialogue systeme a la fois).
     private int pendingPermissionRequests = 0;
     private boolean launchPending = false;
 
-    // Vrai des qu'un consentement de capture a ete demande (lancement
-    // automatique) : evite de demander deux fois.
     private boolean consentLaunchRequested = false;
 
-    // L'exemption batterie est demandee une seule fois par ouverture (il n'y a
-    // plus de bouton pour le faire a la main).
     private boolean batteryExemptionRequested = false;
+
+    // La demande d'alarme exacte est proposee une seule fois (persiste) : sans
+    // elle, sur Android 14+ la relance par alarme du ServiceRestarter ne
+    // declenche pas l'exemption de demarrage de service en avant-plan.
+    private boolean exactAlarmRequested = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // Affiche l'ID stable de l'appareil : c'est cet ID qu'il faut selectionner
-        // (ou saisir) dans la page web de controle.
         String deviceId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
         if (deviceId == null || deviceId.isEmpty()) {
             deviceId = "device_" + android.os.Build.MODEL;
@@ -76,21 +69,14 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         maybeAutoStartSurveillance();
         maybeRequestBatteryExemption();
+        maybeRequestExactAlarm();
     }
 
-    // Au premier affichage de l'app, propose automatiquement la surveillance
-    // ecran + micro (sans clic prealable sur un bouton). Si le service tourne
-    // deja, on ne redemande rien.
     private void maybeAutoStartSurveillance() {
         if (autoLaunchHandled) return;
         autoLaunchHandled = true;
 
         if (isScreenCaptureServiceRunning()) {
-            // Si le service a bascule en repli "audio seul" (processus tue apres
-            // un balayage des applications recentes, projection coupee...), on
-            // redemande le consentement ecran pour retablir les photos : sans
-            // cela, l'utilisateur resterait bloque en audio seul sans aucun
-            // moyen de relancer la capture (aucune interface).
             if (ScreenCaptureService.isAudioOnlyMode(this)) {
                 Log.i(TAG, "Service en repli audio seul : relance de la capture ecran");
                 Toast.makeText(this, "Relance de la capture ecran...", Toast.LENGTH_SHORT).show();
@@ -108,8 +94,6 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (pendingPermissionRequests > 0) {
-            // Un dialogue de permission est en cours : on lance la capture une
-            // fois qu'ils sont tous resolus (voir onRequestPermissionsResult).
             launchPending = true;
             return;
         }
@@ -118,30 +102,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void launchScreenCaptureConsent() {
-        // Petit delai pour laisser l'activite s'afficher completement : sur
-        // certains appareils, un lancement immediat depuis onResume peut etre
-        // ignore par le systeme.
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
-            // Si le service tourne deja en mode COMPLET, inutile de redemander.
-            // En mode repli "audio seul", on autorise la re-demande pour
-            // relancer les photos (voir maybeAutoStartSurveillance).
             if (isScreenCaptureServiceRunning() && !ScreenCaptureService.isAudioOnlyMode(this)) {
                 return;
             }
-            if (consentLaunchRequested) return; // deja lance
+            if (consentLaunchRequested) return;
             consentLaunchRequested = true;
             startActivityForResult(
                     projectionManager.createScreenCaptureIntent(), REQUEST_CODE);
         }, 250);
     }
 
-    // True si le service de surveillance tourne deja (evite de demander une
-    // seconde autorisation de capture quand l'app est re-ouverte). Depuis
-    // Android 5, getRunningServices ne retourne que les services de notre app.
-    // NB : si le service tourne en repli "audio seul" (projection perdue), on
-    // relance la capture automatiquement a la re-ouverture (voir
-    // maybeAutoStartSurveillance).
     private boolean isScreenCaptureServiceRunning() {
         ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         if (manager == null) return false;
@@ -166,15 +138,6 @@ public class MainActivity extends AppCompatActivity {
                     NOTIF_PERMISSION_REQUEST_CODE);
         }
 
-        // Permission micro : necessaire pour la surveillance audio. Si elle est
-        // refusee, l'app fonctionne quand meme en mode visuel (capture d'ecran) :
-        // l'enregistrement audio sera simplement inactif.
-        // Sur Android 13+, on n'envoie la demande micro qu'une fois la demande
-        // notification resolue (un seul dialogue systeme a la fois) : elle est
-        // enchainee dans onRequestPermissionsResult.
-        // Les demandes runtime n'existent qu'a partir d'Android 6 (API 23) :
-        // avant, les permissions (dont le micro) sont accordees a l'installation,
-        // il n'y a aucun dialogue a afficher.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                         != PackageManager.PERMISSION_GRANTED && !notifRequested) {
@@ -185,11 +148,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Sur Huawei/Xiaomi/Oppo/Vivo..., le "demarrage automatique" est une
-    // permission manuelle par application, indispensable pour survivre au
-    // balayage des applications recentes et au gestionnaire de batterie : aucune
-    // app ne peut se l'accorder elle-meme. On ouvre donc l'ecran de reglage
-    // correspondant UNE seule fois (persiste), avec un message d'explication.
     private void openOemAutoStartSettings() {
         SharedPreferences prefs = getSharedPreferences(ScreenCaptureService.PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("oem_guidance_shown", false)) return;
@@ -198,19 +156,15 @@ public class MainActivity extends AppCompatActivity {
         String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.US);
         Intent target = null;
         if (manufacturer.contains("huawei") || manufacturer.contains("honor")) {
-            // EMUI/HarmonyOS : liste de demarrage automatique (autostart).
             target = new Intent().setClassName("com.huawei.systemmanager",
                     "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity");
         } else if (manufacturer.contains("xiaomi") || manufacturer.contains("redmi")) {
-            // MIUI : securite -> autorisations -> demarrage automatique.
             target = new Intent().setClassName("com.miui.securitycenter",
                     "com.miui.permcenter.autostart.AutoStartManagementActivity");
         } else if (manufacturer.contains("oppo") || manufacturer.contains("realme")) {
-            // ColorOS : securite -> demarrage automatique des apps.
             target = new Intent().setClassName("com.coloros.safecenter",
                     "com.coloros.safecenter.startupapp.StartupAppListActivity");
         } else if (manufacturer.contains("vivo") || manufacturer.contains("iqoo")) {
-            // Funtouch OS : gestionnaire de demarrage en arriere-plan.
             target = new Intent().setClassName("com.vivo.permissionmanager",
                     "com.vivo.permissionmanager.activity.BgStartUpManagerActivity");
         } else if (manufacturer.contains("oneplus")) {
@@ -223,35 +177,22 @@ public class MainActivity extends AppCompatActivity {
             target = new Intent().setClassName("com.meizu.safe",
                     "com.meizu.safe.permission.SmartBGActivity");
         }
-        if (target == null) return; // constructeur sans contrainte particuliere
+        if (target == null) return;
 
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            // L'ecran exact n'existe pas sur toutes les versions de la ROM : on
-            // tente de l'ouvrir et on ignore silencieusement l'echec (l'app reste
-            // protegee par START_STICKY, stopWithTask=false et le BootReceiver).
-            // Les packages sont declares dans <queries> (visibilite Android 11+).
             startActivity(target);
             Toast.makeText(this,
                     "Autorise le demarrage automatique et desactive l'optimisation batterie pour BabyMonitor : sinon le service peut etre coupe par le gestionnaire de batterie.",
                     Toast.LENGTH_LONG).show();
         } catch (Exception ignored) {
-            // Reglage introuvable sur cette version de la ROM : rien a faire.
         }
     }
 
-    // Exemption de l'optimisation de la batterie : sur beaucoup de constructeurs
-    // (Xiaomi, Samsung, Huawei, Oppo...), le gestionnaire de batterie tue les
-    // apps en arriere-plan meme quand un service en avant-plan tourne, ce qui
-    // coupe la surveillance. Demande automatiquement a l'ouverture car il n'y a
-    // plus d'interface pour la demander manuellement.
     private void maybeRequestBatteryExemption() {
         if (batteryExemptionRequested) return;
         batteryExemptionRequested = true;
 
-        // L'optimisation de batterie et son exemption n'existent qu'a partir
-        // d'Android 6 (API 23) : sur Android 5.x, rien a demander (et appeler
-        // isIgnoringBatteryOptimizations ferait planter l'app sur ces versions).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return;
         }
@@ -265,13 +206,10 @@ public class MainActivity extends AppCompatActivity {
         }
 
         try {
-            // Dialogue systeme : demande d'ignorer les optimisations pour l'app.
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                     Uri.parse("package:" + getPackageName()));
             startActivity(intent);
         } catch (Exception e) {
-            // Certains constructeurs (Samsung...) ne supportent pas la demande
-            // directe : on ouvre alors la liste des apps exemptables.
             Log.w(TAG, "Ouverture des reglages de batterie a la place...");
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
@@ -281,13 +219,47 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // NOUVEAU : demande la permission SCHEDULE_EXACT_ALARM (Android 12+). Sans
+    // elle, sur Android 14+ la relance par alarme du ServiceRestarter se rabat
+    // sur une alarme inexacte qui N'OCTROIE PAS l'exemption de demarrage d'un
+    // service en avant-plan depuis l'arriere-plan : la surveillance ne repart
+    // plus apres un balayage des recents.
+    private void maybeRequestExactAlarm() {
+        if (exactAlarmRequested) return;
+        exactAlarmRequested = true;
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return;
+        }
+
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+
+        if (am.canScheduleExactAlarms()) {
+            Log.i(TAG, "Alarmes exactes deja autorisees");
+            return;
+        }
+
+        SharedPreferences prefs = getSharedPreferences(ScreenCaptureService.PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean("exact_alarm_asked", false)) return;
+        prefs.edit().putBoolean("exact_alarm_asked", true).apply();
+
+        try {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+            Toast.makeText(this,
+                    "Autorise \"Alarmes et rappels\" pour BabyMonitor : indispensable pour relancer la surveillance automatiquement.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Log.w(TAG, "Ecran de demande d'alarme exacte indisponible : " + e.getMessage());
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 
-        // Android n'affiche qu'un dialogue de permission a la fois : la demande
-        // micro est donc enchainee ici, une fois la permission notification
-        // resolue, pour ne pas etre silencieusement ignoree (API 33+).
         if (requestCode == NOTIF_PERMISSION_REQUEST_CODE
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                         != PackageManager.PERMISSION_GRANTED) {
@@ -297,8 +269,6 @@ public class MainActivity extends AppCompatActivity {
                     MIC_PERMISSION_REQUEST_CODE);
         }
 
-        // Un dialogue de permission vient d'etre resolu : si le lancement
-        // automatique attendait la fin des dialogues, on le declenche.
         if (pendingPermissionRequests > 0) pendingPermissionRequests--;
         if (pendingPermissionRequests == 0 && launchPending) {
             launchPending = false;
@@ -311,27 +281,17 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == REQUEST_CODE && resultCode == RESULT_OK) {
-            // Toujours en mode complet : capture d'ecran + micro.
             Intent serviceIntent = new Intent(this, ScreenCaptureService.class);
             serviceIntent.putExtra("resultCode", resultCode);
             serviceIntent.putExtra("data", data);
-            // Le helper compat utilise startForegroundService sur Android 8+
-            // (API 26) et un simple startService avant (le service appelle
-            // lui-meme startForeground dans onCreate, supporte depuis Android 5).
             ContextCompat.startForegroundService(this, serviceIntent);
 
             Toast.makeText(this, "BabyMonitor actif", Toast.LENGTH_SHORT).show();
             finish();
 
-            // Une fois la surveillance lancee, guide l'utilisateur vers le
-            // demarrage automatique du constructeur (EMUI/Huawei, MIUI/Xiaomi,
-            // ColorOS, FunTouch...). Sans cette autorisation MANUELLE, le
-            // gestionnaire de batterie peut tuer le service meme en avant-plan.
             new Handler(Looper.getMainLooper()).postDelayed(this::openOemAutoStartSettings, 1500);
 
         } else {
-            // Capture refusee : on reste sur l'ecran (sans interface) et on
-            // explique comment reessayer, au lieu de fermer l'app.
             Toast.makeText(this, "Capture refusee : la surveillance ne fonctionne pas sans ce consentement. Relance l'app pour reessayer.", Toast.LENGTH_LONG).show();
         }
     }
